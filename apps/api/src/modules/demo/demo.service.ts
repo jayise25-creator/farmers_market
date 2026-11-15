@@ -41,6 +41,7 @@ import {
   buildInvalidNumberReply,
   buildListingCreatedReply,
   buildLocaleChangedReply,
+  buildMissingMediaUploadReply,
   formatInr,
   getMediaSuitabilityGuidance,
   normalizeDemoLocale,
@@ -415,13 +416,16 @@ export class DemoService {
     });
     const preRawAction = dto.buttonAction?.trim() ?? '';
     const preRawText = dto.text?.trim() ?? '';
+    const hasUploadedMedia = Boolean(
+      dto.mediaBase64 && dto.mediaBase64.trim().length > 0,
+    );
     const isMediaUploadStep =
       preRawAction.startsWith('UPLOAD_MEDIA:') ||
       preConvo?.state === WhatsAppConversationState.ASK_MEDIA ||
-      Boolean(dto.mediaBase64);
+      hasUploadedMedia;
 
     let precomputedAiResult: CropMediaVerificationResult | null = null;
-    if (isMediaUploadStep) {
+    if (isMediaUploadStep && hasUploadedMedia) {
       const resolvedMediaType = preRawAction.startsWith('UPLOAD_MEDIA:')
         ? preRawAction.slice('UPLOAD_MEDIA:'.length)
         : preRawText.toLowerCase().includes('photo')
@@ -465,7 +469,8 @@ export class DemoService {
       }
 
       const inboundLabel =
-        rawText || this.humanizeActionLabel(rawAction, activeLocale);
+        rawText ||
+        this.humanizeActionLabel(rawAction, activeLocale, hasUploadedMedia);
 
       await tx.whatsAppMessage.create({
         data: {
@@ -761,14 +766,39 @@ export class DemoService {
 
       if (
         rawAction.startsWith('UPLOAD_MEDIA:') ||
-        convo.state === WhatsAppConversationState.ASK_MEDIA
+        convo.state === WhatsAppConversationState.ASK_MEDIA ||
+        hasUploadedMedia
       ) {
+        const cropName = convo.draftCrop ?? 'Byadgi Dry Red Chilli (Grade A)';
+
+        // Strict Check: Stage 1 AI CANNOT approve if the farmer did not attach a photo or video file!
+        if (!hasUploadedMedia) {
+          await tx.whatsAppConversation.update({
+            where: { id: convo.id },
+            data: {
+              state: WhatsAppConversationState.ASK_MEDIA,
+              draftCrop: cropName,
+            },
+          });
+          const missingReply = buildMissingMediaUploadReply(
+            activeLocale,
+            cropName,
+          );
+          await this.appendOutbound(
+            tx,
+            convo.id,
+            missingReply.text,
+            missingReply.buttons,
+          );
+          return;
+        }
+
         const mediaType = rawAction.startsWith('UPLOAD_MEDIA:')
           ? rawAction.slice('UPLOAD_MEDIA:'.length)
-          : lowerText.includes('photo')
+          : dto.mediaMimeType?.startsWith('image/') ||
+              lowerText.includes('photo')
             ? 'PHOTO'
             : 'VIDEO_AND_PHOTO';
-        const cropName = convo.draftCrop ?? 'Byadgi Dry Red Chilli (Grade A)';
         const qtyKg = convo.draftQtyKg ?? 1500;
         const reservePrice = convo.draftReservePrice ?? 180;
         const durationHours = convo.draftDurationHours ?? 6;
@@ -791,10 +821,7 @@ export class DemoService {
             ),
             mediaType,
             mediaSuitabilityNote: guidance.suitabilityNote,
-            mediaUrl:
-              mediaType === 'PHOTO'
-                ? '/demo-media/farmer-crop-macro-photo.jpg'
-                : '/demo-media/farmer-20s-harvest-video.mp4',
+            mediaUrl: dto.mediaBase64!.trim(),
             aiVerificationStatus: 'VERIFIED',
             aiConfidenceScore: guidance.confidenceScore,
             aiQualitySummary: guidance.aiQualitySummary,
@@ -1172,6 +1199,7 @@ export class DemoService {
   private humanizeActionLabel(
     action: string,
     locale: DemoWhatsAppLocale,
+    hasUploadedMedia = false,
   ): string {
     if (action.startsWith('SELECT_CROP:')) {
       return `🌾 Crop: ${action.slice('SELECT_CROP:'.length)}`;
@@ -1186,10 +1214,13 @@ export class DemoService {
       return `⏱️ Set Bidding Time Window: ${action.slice('SET_DURATION:'.length)} Hours`;
     }
     if (action.startsWith('UPLOAD_MEDIA:')) {
+      if (!hasUploadedMedia) {
+        return '⚠️ Selected media option without attaching a photo or video file';
+      }
       const m = action.slice('UPLOAD_MEDIA:'.length);
       return m === 'PHOTO'
-        ? '📸 Uploaded Multi-Angle Crop Photos'
-        : '🎥 Uploaded 20s Harvest Crate Video + Close-Up Photo';
+        ? '📸 Attached & Uploaded Crop Photo from Device'
+        : '🎥 Attached & Uploaded Crop Video/Photo from Device';
     }
     if (action.startsWith('HUMAN_VERIFY_LOT:')) {
       return '👩‍🔬 Human Quality Inspector Verified Crop Video & Grade A';

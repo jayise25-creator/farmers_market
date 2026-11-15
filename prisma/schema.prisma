@@ -772,7 +772,7 @@ model DemoProduceListing {
   biddingEndsAt           DateTime?                @db.Timestamptz(6)
   mediaType               String                   @default("VIDEO_AND_PHOTO") @db.VarChar(32)
   mediaSuitabilityNote    String?                  @db.VarChar(500)
-  mediaUrl                String?                  @db.VarChar(500)
+  mediaUrl                String?                  @db.Text
   aiVerificationStatus    String                   @default("VERIFIED") @db.VarChar(32)
   aiConfidenceScore       Int                      @default(96)
   aiQualitySummary        String?                  @db.VarChar(1000)

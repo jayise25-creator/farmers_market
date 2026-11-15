@@ -153,20 +153,80 @@ export function getMediaSuitabilityGuidance(cropName: string): {
     return {
       recommendedType: 'PHOTO',
       suitabilityNote:
-        'For pulses & grains, a Close-Up Palm Macro Photo + 10s Pouring Video is most suitable so AI can measure split-grain uniformity, foreign matter (<0.5%), and moisture.',
+        'For grains & pulses, a close-up hand photo + 10s pouring video is best so AI and the Human Inspector can see clean grains with no stones.',
       aiQualitySummary:
-        'AI Vision Verified (97% Confidence): Grade A GI-Standard • Grain Uniformity 98.4% • Foreign Matter 0.2% • Estimated Moisture 10.4%',
+        'AI Check Passed (97%): Clean Grade-A grains • Uniform size • Dry & ready for sale',
       confidenceScore: 97,
     };
   }
   return {
     recommendedType: 'VIDEO',
     suitabilityNote:
-      'For perishable/spice lots, a 20-second Top-to-Bottom Crate/Heap Video + Close-Up Photo is most suitable to prove uniform colour, pod/bulb size, and zero hidden bottom-layer moisture.',
+      'For chilli, onion & vegetables, a 20-second video + 1 close-up photo is best so AI and the Human Inspector can see fresh quality from top to bottom.',
     aiQualitySummary:
-      'AI Vision Verified (96% Confidence): Export Grade A • Uniform Pod/Bulb Size • Moisture ~10.8% • Blemish/Rot <0.6% • Continuous Video Frame Check Passed',
+      'AI Check Passed (96%): Fresh Grade-A crop • Good colour & size • No rot or damage seen',
     confidenceScore: 96,
   };
+}
+
+export function buildMissingMediaUploadReply(
+  locale: DemoWhatsAppLocale,
+  cropName: string,
+): { text: string; buttons: WhatsAppActionButton[] } {
+  const guidance = getMediaSuitabilityGuidance(cropName);
+  switch (locale) {
+    case 'hi':
+      return {
+        text:
+          `❌ *आपने कोई फोटो या वीडियो अपलोड नहीं किया!*\n\n` +
+          `बिना असली फोटो या वीडियो देखे AI (स्टेज 1) आपकी फसल पास नहीं कर सकता।\n\n` +
+          `👇 *अपने फोन या कंप्यूटर से फोटो/वीडियो चुनने के लिए नीचे दिए गए हरे बटन को दबाएं:*`,
+        buttons: [
+          {
+            label:
+              guidance.recommendedType === 'VIDEO'
+                ? '📷 फोन/कंप्यूटर से वीडियो + फोटो चुनें (सबसे अच्छा)'
+                : '📷 फोन/कंप्यूटर से क्लोज-अप फोटो चुनें (सबसे अच्छा)',
+            action: 'UPLOAD_MEDIA:VIDEO_AND_PHOTO',
+          },
+          { label: '🎥 फोन/कंप्यूटर से केवल वीडियो चुनें', action: 'UPLOAD_MEDIA:VIDEO' },
+          { label: '📸 फोन/कंप्यूटर से केवल फोटो चुनें', action: 'UPLOAD_MEDIA:PHOTO' },
+        ],
+      };
+    case 'kn':
+      return {
+        text:
+          `❌ *ನೀವು ಯಾವುದೇ ಫೋಟೋ ಅಥವಾ ವಿಡಿಯೋವನ್ನು ಸೇರಿಸಿಲ್ಲ!*\n\n` +
+          `ನಿಜವಾದ ಫೋಟೋ ಅಥವಾ ವಿಡಿಯೋ ನೋಡದೆ AI (ಹಂತ 1) ಒಪ್ಪಿಗೆ ನೀಡುವುದಿಲ್ಲ.\n\n` +
+          `👇 *ನಿಮ್ಮ ಫೋನ್ ಅಥವಾ ಕಂಪ್ಯೂಟರ್‌ನಿಂದ ಫೋಟೋ/ವಿಡಿಯೋ ಆಯ್ಕೆ ಮಾಡಲು ಕೆಳಗಿನ ಬಟನ್ ಒತ್ತಿ:*`,
+        buttons: [
+          {
+            label: '📷 ಫೋಟೋ + ವಿಡಿಯೋ ಆಯ್ಕೆಮಾಡಿ (ಅತ್ಯುತ್ತಮ)',
+            action: 'UPLOAD_MEDIA:VIDEO_AND_PHOTO',
+          },
+          { label: '🎥 ವಿಡಿಯೋ ಮಾತ್ರ ಆಯ್ಕೆಮಾಡಿ', action: 'UPLOAD_MEDIA:VIDEO' },
+          { label: '📸 ಫೋಟೋ ಮಾತ್ರ ಆಯ್ಕೆಮಾಡಿ', action: 'UPLOAD_MEDIA:PHOTO' },
+        ],
+      };
+    default:
+      return {
+        text:
+          `❌ *No Photo or Video Was Uploaded!*\n\n` +
+          `Stage 1 (AI Check) *cannot approve* your crop until you actually attach a photo or video from your phone/computer.\n\n` +
+          `👇 *Tap one of the buttons below to pick a real photo or video from your device:*`,
+        buttons: [
+          {
+            label:
+              guidance.recommendedType === 'VIDEO'
+                ? '📷 Pick Video + Photo from Device (Best Choice)'
+                : '📷 Pick Close-Up Photo from Device (Best Choice)',
+            action: 'UPLOAD_MEDIA:VIDEO_AND_PHOTO',
+          },
+          { label: '🎥 Pick Video File from Device', action: 'UPLOAD_MEDIA:VIDEO' },
+          { label: '📸 Pick Photo File from Device', action: 'UPLOAD_MEDIA:PHOTO' },
+        ],
+      };
+  }
 }
 
 export function buildLocaleChangedReply(locale: DemoWhatsAppLocale): {
@@ -372,65 +432,65 @@ export function buildAskMediaReply(
   const guidance = getMediaSuitabilityGuidance(cropName);
   const recBadge =
     guidance.recommendedType === 'VIDEO'
-      ? '🎥 *AI Recommendation: 20s Crate/Heap Video + 1 Close-Up Photo is MOST SUITABLE*'
-      : '📸 *AI Recommendation: Close-Up Palm Macro Photo + 10s Pouring Clip is MOST SUITABLE*';
+      ? '💡 *Best Choice: Upload a 20s Video + 1 Close-Up Photo*'
+      : '💡 *Best Choice: Upload a Close-Up Hand Photo + 10s Video*';
 
   switch (locale) {
     case 'hi':
       return {
         text:
-          `📸🎥 *चरण 5/5 — फसल का फोटो या वीडियो अपलोड करें (AI + मानव सत्यापन के लिए)*\n` +
-          `• बोली समय: ${durationHours} घंटे\n\n` +
+          `📸🎥 *कदम 5/5 — अपनी फसल का असली फोटो या वीडियो अपलोड करें*\n` +
+          `• बोली का समय: ${durationHours} घंटे\n\n` +
           `${recBadge}\n` +
-          `कारण: ${guidance.suitabilityNote}\n\n` +
-          `कृपया नीचे उपयुक्त मीडिया अपलोड करें:`,
+          `${guidance.suitabilityNote}\n\n` +
+          `⚠️ *ध्यान दें:* बिना फोटो/वीडियो चुने आपकी फसल आगे नहीं बढ़ेगी। नीचे बटन दबाकर अपने फोन/कंप्यूटर से फोटो या वीडियो चुनें:`,
         buttons: [
           {
             label:
               guidance.recommendedType === 'VIDEO'
-                ? '🎥 20s फसल वीडियो + क्लोज-अप फोटो अपलोड करें (Recommended)'
-                : '📸 क्लोज-अप पाम फोटो + 10s वीडियो अपलोड करें (Recommended)',
+                ? '📷 फोन/कंप्यूटर से वीडियो + फोटो चुनें (सबसे अच्छा)'
+                : '📷 फोन/कंप्यूटर से क्लोज-अप फोटो चुनें (सबसे अच्छा)',
             action: 'UPLOAD_MEDIA:VIDEO_AND_PHOTO',
           },
-          { label: '🎥 केवल 20s हार्वेस्ट वीडियो भेजें', action: 'UPLOAD_MEDIA:VIDEO' },
-          { label: '📸 केवल मल्टी-एंगल फोटो भेजें', action: 'UPLOAD_MEDIA:PHOTO' },
+          { label: '🎥 फोन/कंप्यूटर से केवल वीडियो चुनें', action: 'UPLOAD_MEDIA:VIDEO' },
+          { label: '📸 फोन/कंप्यूटर से केवल फोटो चुनें', action: 'UPLOAD_MEDIA:PHOTO' },
         ],
       };
     case 'kn':
       return {
         text:
-          `📸🎥 *ಹಂತ 5/5 — ಬೆಳೆಯ ಫೋಟೋ ಅಥವಾ ವಿಡಿಯೋ ಅಪ್‌ಲೋಡ್ ಮಾಡಿ (AI + ಮಾನವ ಪರಿಶೀಲನೆಗಾಗಿ)*\n` +
+          `📸🎥 *ಹಂತ 5/5 — ನಿಮ್ಮ ಬೆಳೆಯ ನಿಜವಾದ ಫೋಟೋ ಅಥವಾ ವಿಡಿಯೋ ಸೇರಿಸಿ*\n` +
           `• ಬಿಡ್ಡಿಂಗ್ ಸಮಯ: ${durationHours} ಗಂಟೆಗಳು\n\n` +
           `${recBadge}\n` +
-          `ಕಾರಣ: ${guidance.suitabilityNote}\n\n` +
-          `ದಯವಿಟ್ಟು ಸೂಕ್ತವಾದ ಫೋಟೋ/ವಿಡಿಯೋ ಆಯ್ಕೆಮಾಡಿ:`,
+          `${guidance.suitabilityNote}\n\n` +
+          `⚠️ *ಗಮನಿಸಿ:* ಫೋಟೋ/ವಿಡಿಯೋ ಸೇರಿಸದೆ ಮುಂದೆ ಹೋಗಲು ಸಾಧ್ಯವಿಲ್ಲ. ಕೆಳಗಿನ ಬಟನ್ ಒತ್ತಿ ಫೋಟೋ/ವಿಡಿಯೋ ಆಯ್ಕೆಮಾಡಿ:`,
         buttons: [
           {
-            label: '🎥 20s ವಿಡಿಯೋ + ಕ್ಲೋಸ್-ಅಪ್ ಫೋಟೋ ಕಳುಹಿಸಿ (Recommended)',
+            label: '📷 ಫೋಟೋ + ವಿಡಿಯೋ ಆಯ್ಕೆಮಾಡಿ (ಅತ್ಯುತ್ತಮ)',
             action: 'UPLOAD_MEDIA:VIDEO_AND_PHOTO',
           },
-          { label: '🎥 20s ಬೆಳೆ ವಿಡಿಯೋ ಮಾತ್ರ ಕಳುಹಿಸಿ', action: 'UPLOAD_MEDIA:VIDEO' },
-          { label: '📸 ಮಲ್ಟಿ-ಆಂಗಲ್ ಫೋಟೋಗಳನ್ನು ಕಳುಹಿಸಿ', action: 'UPLOAD_MEDIA:PHOTO' },
+          { label: '🎥 ವಿಡಿಯೋ ಮಾತ್ರ ಆಯ್ಕೆಮಾಡಿ', action: 'UPLOAD_MEDIA:VIDEO' },
+          { label: '📸 ಫೋಟೋ ಮಾತ್ರ ಆಯ್ಕೆಮಾಡಿ', action: 'UPLOAD_MEDIA:PHOTO' },
         ],
       };
     default:
       return {
         text:
-          `📸🎥 *Step 5/5 — Upload Crop Photo or Video (for AI + Human Verification)*\n` +
-          `• Bidding Window Set: *${durationHours} Hours*\n\n` +
+          `📸🎥 *Step 5/5 — Attach a Real Photo or Video of Your Crop*\n` +
+          `• Bidding Timer Set: *${durationHours} Hours*\n\n` +
           `${recBadge}\n` +
           `_${guidance.suitabilityNote}_\n\n` +
-          `Choose what to upload below:`,
+          `⚠️ *Important:* Stage 1 AI will NOT approve unless you attach a photo or video file. Tap a button below to choose a file from your phone or computer:`,
         buttons: [
           {
             label:
               guidance.recommendedType === 'VIDEO'
-                ? '🎥 Upload 20s Harvest Video + Close-Up Photo (Most Suitable)'
-                : '📸 Upload Macro Palm Photo + 10s Pouring Clip (Most Suitable)',
+                ? '📷 Pick Video + Photo from Device (Best Choice)'
+                : '📷 Pick Close-Up Photo from Device (Best Choice)',
             action: 'UPLOAD_MEDIA:VIDEO_AND_PHOTO',
           },
-          { label: '🎥 Upload 20s Harvest Video Only', action: 'UPLOAD_MEDIA:VIDEO' },
-          { label: '📸 Upload Multi-Angle Crop Photos Only', action: 'UPLOAD_MEDIA:PHOTO' },
+          { label: '🎥 Pick Video File from Device', action: 'UPLOAD_MEDIA:VIDEO' },
+          { label: '📸 Pick Photo File from Device', action: 'UPLOAD_MEDIA:PHOTO' },
         ],
       };
   }
@@ -454,15 +514,15 @@ export function buildAiVerifiedPendingHumanReply(
     case 'hi':
       return {
         text:
-          `🤖 *चरण A पूर्ण — AI विज़न गुणवत्ता जांच सफल (${params.aiConfidenceScore}% विश्वास)*\n` +
+          `✅ *चेक 1 पूरा — AI ने आपका फोटो/वीडियो जांच लिया है (${params.aiConfidenceScore}% पास)*\n` +
           `• फसल: ${params.cropName} (${qtyText} kg)\n` +
-          `• मीडिया: ${params.mediaType.replace(/_/g, ' ')}\n` +
           `• AI रिपोर्ट: ${params.aiQualitySummary}\n\n` +
-          `⏳ *चरण B — मानव गुणवत्ता निरीक्षक (Human Inspector) सत्यापन प्रतीक्षारत*\n` +
-          `जैसे ही मानव अधिकारी आपके फोटो/वीडियो को सत्यापित करेंगे, हम लिस्टिंग लाइव करने से पहले आपकी अंतिम अनुमति मांगेंगे।`,
+          `⏳ *अब चेक 2 बाकी है — मानव अधिकारी (Human Inspector) की जांच*\n` +
+          `अब एक मानव अधिकारी आपका अपलोड किया हुआ फोटो/वीडियो देखेंगे और उसे पास करेंगे।\n\n` +
+          `👇 *मानव अधिकारी के रूप में पास करने के लिए नीचे (या दाईं तरफ पीले बॉक्स में) बटन दबाएं:*`,
         buttons: [
           {
-            label: '👩‍🔬 (Demo Shortcut) मानव निरीक्षक के रूप में अभी सत्यापित करें',
+            label: '👩‍🔬 चेक 2: मानव अधिकारी के रूप में फोटो/वीडियो पास करें',
             action: `HUMAN_VERIFY_LOT:${params.listingId}`,
           },
         ],
@@ -470,14 +530,14 @@ export function buildAiVerifiedPendingHumanReply(
     case 'kn':
       return {
         text:
-          `🤖 *ಹಂತ A ಪೂರ್ಣಗೊಂಡಿದೆ — AI ವಿಷನ್ ಗುಣಮಟ್ಟ ಪರೀಕ್ಷೆ ಯಶಸ್ವಿಯಾಗಿದೆ (${params.aiConfidenceScore}%)*\n` +
+          `✅ *ಚೆಕ್ 1 ಪೂರ್ಣ — AI ನಿಮ್ಮ ಫೋಟೋ/ವಿಡಿಯೋ ಪರಿಶೀಲಿಸಿದೆ (${params.aiConfidenceScore}% ಪಾಸ್)*\n` +
           `• ಬೆಳೆ: ${params.cropName} (${qtyText} kg)\n` +
           `• AI ವರದಿ: ${params.aiQualitySummary}\n\n` +
-          `⏳ *ಹಂತ B — ಮಾನವ ಗುಣಮಟ್ಟದ ಅಧಿಕಾರಿ (Human Inspector) ಪರಿಶೀಲನೆ ಬಾಕಿಯಿದೆ*\n` +
-          `ಮಾನವ ಅಧಿಕಾರಿ ಅನುಮೋದಿಸಿದ ನಂತರ, ಲೈವ್ ಮಾಡುವ ಮೊದಲು ನಿಮ್ಮ ಅಂತಿಮ ಒಪ್ಪಿಗೆ ಕೇಳಲಾಗುತ್ತದೆ.`,
+          `⏳ *ಈಗ ಚೆಕ್ 2 ಬಾಕಿಯಿದೆ — ಮಾನವ ಅಧಿಕಾರಿ (Human Inspector) ಪರಿಶೀಲನೆ*\n` +
+          `ಮಾನವ ಅಧಿಕಾರಿ ನಿಮ್ಮ ಫೋಟೋ ನೋಡಿ ಒಪ್ಪಿಗೆ ನೀಡಬೇಕು. ಕೆಳಗಿನ ಬಟನ್ ಒತ್ತಿ:`,
         buttons: [
           {
-            label: '👩‍🔬 (Demo Shortcut) ಮಾನವ ಅಧಿಕಾರಿಯಾಗಿ ಈಗಲೇ ಅನುಮೋದಿಸಿ',
+            label: '👩‍🔬 ಚೆಕ್ 2: ಮಾನವ ಅಧಿಕಾರಿಯಾಗಿ ಈಗಲೇ ಒಪ್ಪಿಗೆ ನೀಡಿ',
             action: `HUMAN_VERIFY_LOT:${params.listingId}`,
           },
         ],
@@ -485,16 +545,15 @@ export function buildAiVerifiedPendingHumanReply(
     default:
       return {
         text:
-          `🤖 *Stage 1 Passed — AI Vision Quality Verification (${params.aiConfidenceScore}% Confidence)*\n` +
-          `• Lot: *${params.cropName}* (${qtyText} kg)\n` +
-          `• Uploaded Media: *${params.mediaType.replace(/_/g, ' ')}*\n` +
-          `• AI Report: _${params.aiQualitySummary}_\n\n` +
-          `⏳ *Stage 2 — Queued for Human Quality Inspector Review*\n` +
-          `Your lot will NOT be listed until (1) the Human Inspector verifies the media and (2) you give final confirmation.\n` +
-          `_(In the demo panel on the right, click "Human Inspector: Verify Media" or tap the shortcut below)_:`,
+          `✅ *Check 1 Done — AI Checked Your Uploaded Photo/Video (${params.aiConfidenceScore}% Pass)*\n` +
+          `• Crop: *${params.cropName}* (${qtyText} kg)\n` +
+          `• AI Result: _${params.aiQualitySummary}_\n\n` +
+          `⏳ *Next Step (Check 2) — Human Inspector Must Check Your Photo*\n` +
+          `Your crop is NOT listed yet. First, the Human Inspector must look at your uploaded photo and approve it.\n\n` +
+          `👇 *Click the button below (or the yellow box on the right) to approve as the Human Inspector:*`,
         buttons: [
           {
-            label: '👩‍🔬 Approve Human Inspector Check Now',
+            label: '👩‍🔬 Check 2: Approve Photo as Human Inspector Now',
             action: `HUMAN_VERIFY_LOT:${params.listingId}`,
           },
         ],
@@ -519,21 +578,19 @@ export function buildAskFarmerPublishConfirmationReply(
     case 'hi':
       return {
         text:
-          `✅ *AI (${params.aiConfidenceScore}%) + मानव निरीक्षक (${params.humanVerifierName}) दोनों द्वारा सत्यापित!*\n\n` +
-          `📋 *लिस्टिंग करने से पहले किसान की अंतिम पुष्टि आवश्यक है:*\n` +
-          `• फसल: *${params.cropName}*\n` +
-          `• मात्रा: *${qtyText} kg*\n` +
-          `• आपका आरक्षित मूल्य: *₹${params.reservePricePerKg}/kg*\n` +
-          `• बोली की समय सीमा: *${params.biddingDurationHours} घंटे*\n` +
-          `• खरीदार गोपनीयता: आपको सभी बोलियां दिखेंगी लेकिन खरीदारों के नाम गुप्त रहेंगे\n\n` +
-          `क्या हम आपकी अनुमति से इस फसल को लाइव नीलामी के लिए सूचीबद्ध करें?`,
+          `🎉 *चेक 1 (AI) और चेक 2 (मानव अधिकारी) दोनों पास हो गए!*\n\n` +
+          `📋 *चेक 3 — किसान की अंतिम अनुमति:*\n` +
+          `• फसल: *${params.cropName}* (${qtyText} kg)\n` +
+          `• न्यूनतम दाम: *₹${params.reservePricePerKg}/kg*\n` +
+          `• बोली का समय: *${params.biddingDurationHours} घंटे*\n\n` +
+          `❓ *क्या हम आपकी फसल को खरीदारों की बोली के लिए अभी लाइव (चालू) करें?*`,
         buttons: [
           {
-            label: '✅ हां, मेरी पुष्टि है — अभी लाइव सूचीबद्ध करें',
+            label: '✅ हां! मेरी फसल अभी लाइव (चालू) करें',
             action: `CONFIRM_PUBLISH:${params.listingId}`,
           },
           {
-            label: '❌ नहीं, अभी सूचीबद्ध न करें (रद्द करें)',
+            label: '❌ नहीं, अभी रहने दें (रद्द करें)',
             action: `CANCEL_PUBLISH:${params.listingId}`,
           },
         ],
@@ -541,20 +598,19 @@ export function buildAskFarmerPublishConfirmationReply(
     case 'kn':
       return {
         text:
-          `✅ *AI (${params.aiConfidenceScore}%) + ಮಾನವ ಅಧಿಕಾರಿ (${params.humanVerifierName}) ಇಬ್ಬರಿಂದಲೂ ಪರಿಶೀಲಿಸಲಾಗಿದೆ!*\n\n` +
-          `📋 *ಲೈವ್ ಪಟ್ಟಿ ಮಾಡುವ ಮೊದಲು ರೈತರ ಅಂತಿಮ ದೃಢೀಕರಣ:*\n` +
-          `• ಬೆಳೆ: *${params.cropName}*\n` +
-          `• ಪ್ರಮಾಣ: *${qtyText} kg*\n` +
+          `🎉 *ಚೆಕ್ 1 (AI) ಮತ್ತು ಚೆಕ್ 2 (ಮಾನವ ಅಧಿಕಾರಿ) ಎರಡೂ ಪಾಸ್ ಆಗಿವೆ!*\n\n` +
+          `📋 *ಚೆಕ್ 3 — ರೈತರ ಅಂತಿಮ ಒಪ್ಪಿಗೆ:*\n` +
+          `• ಬೆಳೆ: *${params.cropName}* (${qtyText} kg)\n` +
           `• ಕನಿಷ್ಠ ಬೆಲೆ: *₹${params.reservePricePerKg}/kg*\n` +
           `• ಬಿಡ್ಡಿಂಗ್ ಸಮಯ: *${params.biddingDurationHours} ಗಂಟೆಗಳು*\n\n` +
-          `ನಿಮ್ಮ ಅನುಮತಿಯೊಂದಿಗೆ ಈ ಬೆಳೆಯನ್ನು ಲೈವ್ ಬಿಡ್ಡಿಂಗ್‌ಗಾಗಿ ಪಟ್ಟಿ ಮಾಡಬೇಕೆ?`,
+          `❓ *ನಿಮ್ಮ ಬೆಳೆಯನ್ನು ಖರೀದಿದಾರರ ಬಿಡ್ಡಿಂಗ್‌ಗಾಗಿ ಈಗ ಲೈವ್ ಮಾಡಬೇಕೆ?*`,
         buttons: [
           {
-            label: '✅ ಹೌದು, ನನ್ನ ಒಪ್ಪಿಗೆ ಇದೆ — ಈಗಲೇ ಲೈವ್ ಮಾಡಿ',
+            label: '✅ ಹೌದು! ನನ್ನ ಬೆಳೆಯನ್ನು ಈಗಲೇ ಲೈವ್ ಮಾಡಿ',
             action: `CONFIRM_PUBLISH:${params.listingId}`,
           },
           {
-            label: '❌ ಬೇಡ, ಪಟ್ಟಿ ಮಾಡುವುದನ್ನು ರದ್ದುಗೊಳಿಸಿ',
+            label: '❌ ಬೇಡ, ರದ್ದುಗೊಳಿಸಿ',
             action: `CANCEL_PUBLISH:${params.listingId}`,
           },
         ],
@@ -562,21 +618,20 @@ export function buildAskFarmerPublishConfirmationReply(
     default:
       return {
         text:
-          `✅ *Dual Verification Complete: AI Vision (${params.aiConfidenceScore}%) + Human Inspector (${params.humanVerifierName}) Approved!*\n\n` +
-          `📋 *Farmer Pre-Listing Confirmation Required:*\n` +
-          `• Crop & Grade: *${params.cropName}*\n` +
-          `• Quantity: *${qtyText} kg*\n` +
-          `• Your Reserve Price: *₹${params.reservePricePerKg}/kg*\n` +
-          `• Bidding Window: *${params.biddingDurationHours} Hours* (Close early anytime)\n` +
-          `• Buyer Privacy: *Anonymous Buyer IDs only* (Unbiased net-payout comparison)\n\n` +
-          `Please confirm: Should we publish your lot LIVE to the marketplace now?`,
+          `🎉 *Check 2 Done! Both AI and Human Inspector Approved Your Photo!*\n\n` +
+          `📋 *Final Step (Check 3) — Farmer Permission Before Going Live:*\n` +
+          `• Crop: *${params.cropName}* (${qtyText} kg)\n` +
+          `• Your Minimum Price: *₹${params.reservePricePerKg}/kg*\n` +
+          `• Bidding Time: *${params.biddingDurationHours} Hours* (You can stop anytime)\n` +
+          `• Buyer Names: *Hidden* (You only see secret buyer codes & money in hand)\n\n` +
+          `❓ *Do we have your permission to put your crop LIVE for buyers now?*`,
         buttons: [
           {
-            label: '✅ Yes, I Confirm — Publish Listing Live Now',
+            label: '✅ Yes! Put My Crop LIVE for Buyers Now',
             action: `CONFIRM_PUBLISH:${params.listingId}`,
           },
           {
-            label: '❌ Do Not List — Cancel & Keep Offline',
+            label: '❌ No, Cancel (Do Not List My Crop)',
             action: `CANCEL_PUBLISH:${params.listingId}`,
           },
         ],
