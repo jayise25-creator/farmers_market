@@ -53,6 +53,16 @@ export class DemoWhatsAppSendDto {
   @IsOptional()
   @IsIn(['en', 'hi', 'kn'])
   locale?: 'en' | 'hi' | 'kn';
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(15_000_000)
+  mediaBase64?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  mediaMimeType?: string;
 }
 
 export class DemoPlaceBidDto {

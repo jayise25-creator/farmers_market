@@ -211,6 +211,8 @@ export default function WhatsAppAndLiveBiddingDemoPage() {
     text?: string;
     buttonAction?: string;
     locale?: DemoWhatsAppLocale;
+    mediaBase64?: string;
+    mediaMimeType?: string;
     actionKey: string;
   }) {
     if (busyAction) return;
@@ -222,6 +224,8 @@ export default function WhatsAppAndLiveBiddingDemoPage() {
         text: payload.text,
         buttonAction: payload.buttonAction,
         locale: payload.locale,
+        mediaBase64: payload.mediaBase64,
+        mediaMimeType: payload.mediaMimeType,
       });
       setState(updated);
       syncDefaultBids(updated.listings);
@@ -517,12 +521,39 @@ export default function WhatsAppAndLiveBiddingDemoPage() {
                         const file = e.target.files?.[0];
                         if (!file) return;
                         const isVideo = file.type.startsWith('video/');
-                        void handleSendWhatsApp({
-                          buttonAction: isVideo
-                            ? 'UPLOAD_MEDIA:VIDEO_AND_PHOTO'
-                            : 'UPLOAD_MEDIA:PHOTO',
-                          actionKey: 'FILE_UPLOAD',
-                        });
+                        const buttonAction = isVideo
+                          ? 'UPLOAD_MEDIA:VIDEO_AND_PHOTO'
+                          : 'UPLOAD_MEDIA:PHOTO';
+                        const mimeType =
+                          file.type || (isVideo ? 'video/mp4' : 'image/jpeg');
+
+                        if (file.size <= 10 * 1024 * 1024) {
+                          const reader = new FileReader();
+                          reader.onload = () => {
+                            const dataUrl =
+                              typeof reader.result === 'string'
+                                ? reader.result
+                                : undefined;
+                            void handleSendWhatsApp({
+                              buttonAction,
+                              mediaBase64: dataUrl,
+                              mediaMimeType: mimeType,
+                              actionKey: 'FILE_UPLOAD',
+                            });
+                          };
+                          reader.onerror = () => {
+                            void handleSendWhatsApp({
+                              buttonAction,
+                              actionKey: 'FILE_UPLOAD',
+                            });
+                          };
+                          reader.readAsDataURL(file);
+                        } else {
+                          void handleSendWhatsApp({
+                            buttonAction,
+                            actionKey: 'FILE_UPLOAD',
+                          });
+                        }
                         e.target.value = '';
                       }}
                     />

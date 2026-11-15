@@ -48,6 +48,10 @@ import {
   recomputeAiBestChoice,
   resolveAnonymousBuyerMeta,
 } from './demo-whatsapp.helper';
+import {
+  type CropMediaVerificationResult,
+  verifyCropMediaWithGemini,
+} from './gemini-crop-verifier';
 
 const DEMO_FARMER_PHONE = '+91 98450 12345';
 
@@ -406,6 +410,33 @@ export class DemoService {
     this.assertDemoEnabled();
     await this.ensureWhatsAppSeeded();
 
+    const preConvo = await this.prisma.whatsAppConversation.findUnique({
+      where: { phoneNumber: DEMO_FARMER_PHONE },
+    });
+    const preRawAction = dto.buttonAction?.trim() ?? '';
+    const preRawText = dto.text?.trim() ?? '';
+    const isMediaUploadStep =
+      preRawAction.startsWith('UPLOAD_MEDIA:') ||
+      preConvo?.state === WhatsAppConversationState.ASK_MEDIA ||
+      Boolean(dto.mediaBase64);
+
+    let precomputedAiResult: CropMediaVerificationResult | null = null;
+    if (isMediaUploadStep) {
+      const resolvedMediaType = preRawAction.startsWith('UPLOAD_MEDIA:')
+        ? preRawAction.slice('UPLOAD_MEDIA:'.length)
+        : preRawText.toLowerCase().includes('photo')
+          ? 'PHOTO'
+          : 'VIDEO_AND_PHOTO';
+      const resolvedCropName =
+        preConvo?.draftCrop ?? 'Byadgi Dry Red Chilli (Grade A)';
+      precomputedAiResult = await verifyCropMediaWithGemini({
+        cropName: resolvedCropName,
+        mediaType: resolvedMediaType,
+        mediaBase64: dto.mediaBase64,
+        mediaMimeType: dto.mediaMimeType,
+      });
+    }
+
     await this.prisma.$transaction(async (tx) => {
       const convo = await tx.whatsAppConversation.findUniqueOrThrow({
         where: { phoneNumber: DEMO_FARMER_PHONE },
@@ -741,7 +772,8 @@ export class DemoService {
         const qtyKg = convo.draftQtyKg ?? 1500;
         const reservePrice = convo.draftReservePrice ?? 180;
         const durationHours = convo.draftDurationHours ?? 6;
-        const guidance = getMediaSuitabilityGuidance(cropName);
+        const guidance =
+          precomputedAiResult ?? getMediaSuitabilityGuidance(cropName);
 
         const createdLot = await tx.demoProduceListing.create({
           data: {

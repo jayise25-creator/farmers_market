@@ -1,6 +1,7 @@
 import 'reflect-metadata';
 import { INestApplication, LoggerService, ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
+import { NestExpressApplication } from '@nestjs/platform-express';
 import { loadWorkspaceEnv } from './config/load-env';
 
 loadWorkspaceEnv();
@@ -13,7 +14,8 @@ import { JsonLogger } from './common/logging/json.logger';
 import { AppConfigService } from './config/app-config.service';
 
 export async function createApiApplication(logger: LoggerService = new JsonLogger()): Promise<INestApplication> {
-  const app = await NestFactory.create(AppModule, { logger });
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, { logger });
+  app.useBodyParser('json', { limit: '15mb' });
   app.setGlobalPrefix('api/v1');
   const rawCors = process.env.API_CORS_ORIGINS;
   const allowAnyOrigin =
