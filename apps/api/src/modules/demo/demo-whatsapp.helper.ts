@@ -274,11 +274,10 @@ export function buildAiRejectedMediaReply(
     default:
       return {
         text:
-          `🚫 *Check 1 Failed — AI Rejected This Photo!*\n\n` +
-          `• *Crop You Selected:* ${params.cropName}\n` +
-          `• *What AI Saw in Your Photo:* ${params.detectedItem}\n` +
-          `• *Why It Failed:* ${params.rejectionReason}\n\n` +
-          `Stage 1 AI will NOT approve random photos, screenshots, or wrong crops.\n` +
+          `🚫 *Check 1 Failed — Photo Rejected*\n\n` +
+          `• *Crop Selected:* ${params.cropName}\n` +
+          `• *Detected in Photo:* ${params.detectedItem}\n\n` +
+          `*Why It Failed:*\n${params.rejectionReason}\n\n` +
           `👇 *Please upload a real photo or video of ${params.cropName}:*`,
         buttons: [
           {
@@ -610,12 +609,11 @@ export function buildAiVerifiedPendingHumanReply(
     default:
       return {
         text:
-          `✅ *Check 1 Done — AI Checked Your Uploaded Photo/Video (${params.aiConfidenceScore}% Pass)*\n` +
-          `• Crop: *${params.cropName}* (${qtyText} kg)\n` +
-          `• AI Result: _${params.aiQualitySummary}_\n\n` +
-          `⏳ *Next Step (Check 2) — Human Inspector Must Check Your Photo*\n` +
-          `Your crop is NOT listed yet. First, the Human Inspector must look at your uploaded photo and approve it.\n\n` +
-          `👇 *Click the button below (or the yellow box on the right) to approve as the Human Inspector:*`,
+          `✅ *Check 1 Passed — Crop Photo Approved (${params.aiConfidenceScore}%)*\n` +
+          `• *Crop:* ${params.cropName} (${qtyText} kg)\n\n` +
+          `*Why It Passed:*\n${params.aiQualitySummary}\n\n` +
+          `⏳ *Next Step (Check 2) — Human Inspector Verification:*\n` +
+          `👇 *Click the button below (or the yellow box on the right) for the Human Inspector to approve your photo:*`,
         buttons: [
           {
             label: '👩‍🔬 Check 2: Approve Photo as Human Inspector Now',

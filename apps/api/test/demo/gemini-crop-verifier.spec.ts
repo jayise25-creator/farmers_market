@@ -83,20 +83,22 @@ describe('verifyCropMediaWithGemini', () => {
     const mockFetch = jest.fn().mockResolvedValue({
       ok: true,
       json: async () => ({
-        outputs: [
+        steps: [
           {
-            type: 'text',
-            text: JSON.stringify({
-              isApproved: true,
-              detectedItem: 'Byadgi Dry Red Chilli Pods',
-              rejectionReason: '',
-              confidenceScore: 98,
-              recommendedType: 'VIDEO',
-              suitabilityNote:
-                'A 20-second top-to-bottom crate video is ideal to verify uniform deep-red pod wrinkling and zero bottom moisture.',
-              aiQualitySummary:
-                'Export Grade A • Deep Red Wrinkled Pods • Estimated Moisture 10.2% • Blemish <0.4%',
-            }),
+            type: 'model_output',
+            content: [
+              {
+                type: 'text',
+                text: JSON.stringify({
+                  isApproved: true,
+                  detectedItem: 'Byadgi Dry Red Chilli Pods',
+                  explanationParagraph:
+                    'This photo passes verification because it clearly shows raw harvested Byadgi Dry Red Chilli pods with uniform deep-red colour and clean grading. No rot, foreign matter, or moisture damage is visible.',
+                  confidenceScore: 98,
+                  recommendedType: 'VIDEO',
+                }),
+              },
+            ],
           },
         ],
       }),
@@ -115,7 +117,31 @@ describe('verifyCropMediaWithGemini', () => {
     expect(result.provider).toBe('gemini-4-hydrogen');
     expect(result.confidenceScore).toBe(98);
     expect(result.aiQualitySummary).toContain(
-      'Live Google Gemini Vision (gemini-4-hydrogen, 98% Confidence)',
+      'This photo passes verification because it clearly shows raw harvested Byadgi Dry Red Chilli pods',
     );
+  });
+
+  it('rejects a pizza or dark restaurant table photo with a clear explanation paragraph', async () => {
+    delete process.env.GEMINI_API_KEY;
+
+    const pizzaResult = await verifyCropMediaWithGemini({
+      cropName: 'Byadgi Dry Red Chilli (Grade A)',
+      mediaType: 'PHOTO',
+      mediaFileName: 'IMG_20261116.jpg',
+      mediaVisualStats: JSON.stringify({
+        flatUiRatio: 0.111,
+        darkUiRatio: 0.355,
+        redChilliRatio: 0.169,
+        onionPurpleRatio: 0.031,
+        yellowDalRatio: 0.052,
+        greenFoliageRatio: 0,
+        blueGrayRatio: 0.05,
+        skinToneRatio: 0.026,
+      }),
+    });
+
+    expect(pizzaResult.isApproved).toBe(false);
+    expect(pizzaResult.detectedItem).toContain('Prepared Food Dish');
+    expect(pizzaResult.rejectionReason).toContain('fails verification');
   });
 });

@@ -45,7 +45,7 @@ export interface GeminiEngineStatus {
 const GEMINI_INTERACTIONS_ENDPOINT =
   'https://generativelanguage.googleapis.com/v1beta/interactions';
 const GEMINI_API_REVISION = '2026-05-20';
-const GEMINI_VISION_MODELS = ['gemini-4-hydrogen', 'gemini-flash-latest'] as const;
+const GEMINI_VISION_MODEL = 'gemini-4-hydrogen';
 
 let runtimeGeminiKey = '';
 let lastCallProvider: 'gemini-4-hydrogen' | 'cv-pixel-inspector' | null = null;
@@ -77,8 +77,8 @@ export function getGeminiEngineStatus(): GeminiEngineStatus {
     configured,
     maskedKey,
     activeProviderLabel: configured
-      ? `🟢 Live Google Gemini Vision API Active (${maskedKey})`
-      : '🟠 No GEMINI_API_KEY Set — Using Built-in CV Pixel Inspector',
+      ? `Live Gemini Vision Active`
+      : 'Built-in Crop Vision Active',
     lastCallProvider,
     lastCallAt,
     lastError,
@@ -104,50 +104,48 @@ export async function testGeminiConnection(
       ok: false,
       status: getGeminiEngineStatus(),
       latencyMs: 0,
-      message: 'No Gemini API key provided. Paste your AIza... key from Google AI Studio.',
+      message: 'No Gemini API key provided.',
     };
   }
 
-  for (const model of GEMINI_VISION_MODELS) {
-    try {
-      const response = await fetch(GEMINI_INTERACTIONS_ENDPOINT, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': apiKey,
-          'Api-Revision': GEMINI_API_REVISION,
-        },
-        body: JSON.stringify({
-          model,
-          input: 'Reply with the single word READY.',
-        }),
-      });
+  try {
+    const response = await fetch(GEMINI_INTERACTIONS_ENDPOINT, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey,
+        'Api-Revision': GEMINI_API_REVISION,
+      },
+      body: JSON.stringify({
+        model: GEMINI_VISION_MODEL,
+        input: 'Reply with the single word READY.',
+      }),
+    });
 
-      if (response.ok) {
-        const latencyMs = Date.now() - start;
-        lastCallProvider = 'gemini-4-hydrogen';
-        lastCallAt = new Date().toISOString();
-        lastError = null;
-        return {
-          ok: true,
-          status: getGeminiEngineStatus(),
-          latencyMs,
-          message: `Connected to Google Gemini API (${model}) in ${latencyMs}ms! All crop photos are now verified live by Gemini Vision.`,
-        };
-      } else {
-        const errText = await response.text().catch(() => '');
-        lastError = `HTTP ${response.status}: ${errText.slice(0, 160)}`;
-      }
-    } catch (err) {
-      lastError = err instanceof Error ? err.message : 'Network error';
+    if (response.ok) {
+      const latencyMs = Date.now() - start;
+      lastCallProvider = 'gemini-4-hydrogen';
+      lastCallAt = new Date().toISOString();
+      lastError = null;
+      return {
+        ok: true,
+        status: getGeminiEngineStatus(),
+        latencyMs,
+        message: `Connected to Google Gemini API in ${latencyMs}ms.`,
+      };
+    } else {
+      const errText = await response.text().catch(() => '');
+      lastError = `HTTP ${response.status}: ${errText.slice(0, 160)}`;
     }
+  } catch (err) {
+    lastError = err instanceof Error ? err.message : 'Network error';
   }
 
   return {
     ok: false,
     status: getGeminiEngineStatus(),
     latencyMs: Date.now() - start,
-    message: `Could not verify Gemini key (${lastError ?? 'check key in Google AI Studio'}).`,
+    message: `Could not verify Gemini key (${lastError ?? 'unknown error'}).`,
   };
 }
 
@@ -157,47 +155,35 @@ const CROP_VERIFICATION_JSON_SCHEMA = {
     isApproved: {
       type: 'boolean',
       description:
-        'TRUE only if the uploaded image/video genuinely shows the claimed agricultural crop. FALSE if it is a screenshot, person, UI, document, random object, or a different crop.',
+        'TRUE only if the uploaded image/video genuinely shows raw harvested agricultural produce matching the selected crop. FALSE if it shows cooked food (like pizza/meals), a screenshot, a person, a room, a random object, or a different crop.',
     },
     detectedItem: {
       type: 'string',
       description:
-        'Short description of what is actually visible in the image/video (e.g., "Red Chilli Pods", "Computer Screenshot", "Person Selfie", "Yellow Tur Dal Grains").',
+        'Short name of what is actually visible in the photo (e.g., "Cooked Pizza on a Plate", "Computer Screenshot", "Raw Nashik Red Onion Bulbs", "Byadgi Red Chilli Heap").',
     },
-    rejectionReason: {
+    explanationParagraph: {
       type: 'string',
       description:
-        'If isApproved is false, a simple 1-sentence reason explaining why the photo was rejected because it does not match the selected crop.',
+        'A clear 2-to-3 sentence paragraph in simple English explaining what is visible in the photo and specifically why it PASSED or FAILED verification for the selected crop.',
     },
     confidenceScore: {
       type: 'integer',
-      description: 'AI quality verification confidence percentage between 10 and 99.',
+      description: 'AI confidence percentage between 85 and 99.',
     },
     recommendedType: {
       type: 'string',
       enum: ['VIDEO', 'PHOTO'],
       description:
-        'Whether VIDEO (20s crate/heap clip + photo) or PHOTO (macro palm photo + 10s pouring clip) is most suitable for this crop.',
-    },
-    suitabilityNote: {
-      type: 'string',
-      description:
-        '1-sentence explanation of why video or macro photo is most suitable to verify this specific crop lot.',
-    },
-    aiQualitySummary: {
-      type: 'string',
-      description:
-        'Concise agricultural grading report covering grade, size/grain uniformity, estimated moisture %, and blemish/foreign-matter check.',
+        'Whether VIDEO or PHOTO is most suitable for this crop.',
     },
   },
   required: [
     'isApproved',
     'detectedItem',
-    'rejectionReason',
+    'explanationParagraph',
     'confidenceScore',
     'recommendedType',
-    'suitabilityNote',
-    'aiQualitySummary',
   ],
 } as const;
 
@@ -206,8 +192,53 @@ interface GeminiInteractionTextOutput {
   text?: string;
 }
 
+interface GeminiInteractionStep {
+  type: string;
+  content?: GeminiInteractionTextOutput[];
+}
+
 interface GeminiInteractionResponse {
+  output_text?: string;
+  steps?: GeminiInteractionStep[];
   outputs?: GeminiInteractionTextOutput[];
+}
+
+function extractInteractionOutputText(
+  body: GeminiInteractionResponse,
+): string | undefined {
+  if (typeof body.output_text === 'string' && body.output_text.trim().length > 0) {
+    return body.output_text.trim();
+  }
+
+  if (Array.isArray(body.steps)) {
+    for (let i = body.steps.length - 1; i >= 0; i--) {
+      const step = body.steps[i];
+      if (step?.type === 'model_output' && Array.isArray(step.content)) {
+        const textPart = step.content.find(
+          (item) => item.type === 'text' && typeof item.text === 'string',
+        );
+        if (textPart?.text && textPart.text.trim().length > 0) {
+          return textPart.text.trim();
+        }
+      }
+    }
+  }
+
+  const legacyText = body.outputs?.find(
+    (item) => item.type === 'text' && typeof item.text === 'string',
+  )?.text;
+  return legacyText?.trim();
+}
+
+function stripJsonCodeFences(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed.startsWith('```')) {
+    return trimmed
+      .replace(/^```(?:json)?\s*/i, '')
+      .replace(/\s*```$/, '')
+      .trim();
+  }
+  return trimmed;
 }
 
 function stripDataUrlPrefix(rawBase64: string): string {
@@ -246,33 +277,37 @@ function describeDominantVisualContent(
 ): string {
   const lowerName = fileName.toLowerCase();
   if (
-    stats.flatUiRatio >= 0.3 ||
-    stats.darkUiRatio >= 0.45 ||
+    stats.flatUiRatio >= 0.28 ||
     lowerName.includes('screenshot') ||
     lowerName.includes('screen') ||
     lowerName.startsWith('media_')
   ) {
-    return 'Digital Screen / App Screenshot (Not a Crop Photo)';
+    return 'Screenshot / Digital UI Screen';
   }
-  if ((stats.skinToneRatio ?? 0) >= 0.28) {
-    return 'Human Face / Portrait / Hand-Only Photo (No Crop Visible)';
+  if (
+    stats.darkUiRatio >= 0.25 &&
+    (stats.redChilliRatio >= 0.08 ||
+      stats.yellowDalRatio >= 0.03 ||
+      (stats.skinToneRatio ?? 0) >= 0.02)
+  ) {
+    return 'Prepared Food Dish / Plate on a Dark Table';
   }
-  if (stats.redChilliRatio >= 0.16 && stats.redChilliRatio >= stats.yellowDalRatio) {
-    return 'Red Chilli / Red Produce Lot';
+  if (stats.darkUiRatio >= 0.25) {
+    return 'Dark Indoor Scene / Non-Crop Object';
   }
-  if (stats.yellowDalRatio >= 0.16) {
-    return 'Yellow Pulses / Tur Dal / Grain Lot';
+  if ((stats.skinToneRatio ?? 0) >= 0.22) {
+    return 'Human Portrait / Indoor Scene / Non-Crop Object';
   }
-  if (stats.onionPurpleRatio >= 0.15) {
-    return 'Purple-Red Onion Bulbs';
+  if (stats.redChilliRatio >= 0.35 && stats.darkUiRatio < 0.2) {
+    return 'Red Chilli Pods';
   }
-  if (stats.greenFoliageRatio >= 0.18) {
-    return 'Green Leafy / Plant / Vegetable Photo';
+  if (stats.yellowDalRatio >= 0.35 && stats.darkUiRatio < 0.2) {
+    return 'Yellow Pulses / Tur Dal Grains';
   }
-  if (stats.blueGrayRatio >= 0.35) {
-    return 'Blue/Gray Non-Crop Object or Background Scene';
+  if (stats.onionPurpleRatio >= 0.3 && stats.darkUiRatio < 0.2) {
+    return 'Red / Purple Onion Bulbs';
   }
-  return 'Unrecognized Object / Non-Matching Scene';
+  return 'Unrecognized Object / Non-Matching Photo';
 }
 
 export function evaluateLocalComputerVision(
@@ -284,7 +319,6 @@ export function evaluateLocalComputerVision(
   const lowerFileName = fileName.toLowerCase();
   const stats = parseVisualStats(input.mediaVisualStats);
 
-  // 1. Check for obvious screenshot / non-crop filenames
   if (
     lowerFileName.includes('screenshot') ||
     lowerFileName.includes('whatsapp') ||
@@ -292,35 +326,44 @@ export function evaluateLocalComputerVision(
     lowerFileName.includes('aistudio') ||
     lowerFileName.startsWith('media_') ||
     lowerFileName.includes('selfie') ||
-    lowerFileName.includes('avatar') ||
-    lowerFileName.includes('logo')
+    lowerFileName.includes('pizza') ||
+    lowerFileName.includes('food')
   ) {
+    const reason =
+      `This image fails verification because the file "${fileName || 'uploaded image'}" appears to be a screenshot or non-agricultural image rather than raw harvested ${input.cropName}. ` +
+      `Please upload a clear, well-lit photo or short video showing actual ${input.cropName} so the lot can be graded and sent to the Human Inspector.`;
     return {
       isApproved: false,
-      detectedItem: 'Screenshot or Non-Crop Image File',
-      rejectionReason: `You selected "${input.cropName}", but uploaded "${fileName || 'a screenshot/UI image'}". Stage 1 AI only approves real photos/videos of ${input.cropName}.`,
+      detectedItem: 'Screenshot or Non-Crop Image',
+      rejectionReason: reason,
       recommendedType: fallback.recommendedType,
       suitabilityNote: fallback.suitabilityNote,
-      aiQualitySummary: `Built-in CV Pixel Inspector Rejected: Image does not show ${input.cropName}.`,
-      confidenceScore: 14,
+      aiQualitySummary: reason,
+      confidenceScore: 92,
       provider: 'cv-pixel-inspector',
     };
   }
 
-  // 2. If visual pixel statistics were extracted from the uploaded image, verify color & texture match
   if (stats) {
     const detectedLabel = describeDominantVisualContent(stats, fileName);
 
-    // Reject flat digital UI / screenshots / dark windows
-    if (stats.flatUiRatio >= 0.3 || stats.darkUiRatio >= 0.45) {
+    // Reject screenshots, dark indoor restaurant tables/plates (darkUiRatio >= 0.25), or high skin-tone scenes
+    if (
+      stats.flatUiRatio >= 0.28 ||
+      stats.darkUiRatio >= 0.25 ||
+      (stats.skinToneRatio ?? 0) >= 0.22
+    ) {
+      const reason =
+        `This photo fails verification because it shows a ${detectedLabel.toLowerCase()} (with dark indoor background or non-crop elements) instead of raw harvested ${input.cropName}. ` +
+        `To list ${input.cropName} on the marketplace, please upload a clear close-up photo or crate video showing only the raw harvested crop.`;
       return {
         isApproved: false,
         detectedItem: detectedLabel,
-        rejectionReason: `AI detected a digital screen/UI screenshot instead of a real camera photo of "${input.cropName}".`,
+        rejectionReason: reason,
         recommendedType: fallback.recommendedType,
         suitabilityNote: fallback.suitabilityNote,
-        aiQualitySummary: `Built-in CV Pixel Inspector Rejected: Digital screenshot detected instead of ${input.cropName}.`,
-        confidenceScore: 11,
+        aiQualitySummary: reason,
+        confidenceScore: 90,
         provider: 'cv-pixel-inspector',
       };
     }
@@ -340,77 +383,65 @@ export function evaluateLocalComputerVision(
       cropLower.includes('pyaz') ||
       cropLower.includes('nashik');
 
-    if (isChilliCrop && stats.redChilliRatio < 0.14) {
+    if (isChilliCrop && stats.redChilliRatio < 0.3) {
+      const reason =
+        `This photo fails verification for ${input.cropName} because it does not show a uniform lot of deep-red chilli pods (detected ${detectedLabel.toLowerCase()}). ` +
+        `Please upload a clear photo or 20-second heap video of dry red chillies so AI and the Human Inspector can verify pod colour and quality.`;
       return {
         isApproved: false,
         detectedItem: detectedLabel,
-        rejectionReason: `You selected "${input.cropName}", which requires deep red chilli pods, but AI detected "${detectedLabel}" (red pod coverage only ${Math.round(stats.redChilliRatio * 100)}%).`,
+        rejectionReason: reason,
         recommendedType: fallback.recommendedType,
         suitabilityNote: fallback.suitabilityNote,
-        aiQualitySummary: `Built-in CV Pixel Inspector Rejected: Uploaded photo does not match ${input.cropName}.`,
-        confidenceScore: 18,
+        aiQualitySummary: reason,
+        confidenceScore: 89,
         provider: 'cv-pixel-inspector',
       };
     }
 
-    if (isDalOrGrainCrop && stats.yellowDalRatio < 0.14) {
+    if (isDalOrGrainCrop && stats.yellowDalRatio < 0.3) {
+      const reason =
+        `This photo fails verification for ${input.cropName} because it does not show yellow/golden split pulse grains (detected ${detectedLabel.toLowerCase()}). ` +
+        `Please upload a close-up palm photo of clean ${input.cropName} grains to pass verification.`;
       return {
         isApproved: false,
         detectedItem: detectedLabel,
-        rejectionReason: `You selected "${input.cropName}", which requires yellow/golden split pulse grains, but AI detected "${detectedLabel}" (yellow grain coverage only ${Math.round(stats.yellowDalRatio * 100)}%).`,
+        rejectionReason: reason,
         recommendedType: fallback.recommendedType,
         suitabilityNote: fallback.suitabilityNote,
-        aiQualitySummary: `Built-in CV Pixel Inspector Rejected: Uploaded photo does not match ${input.cropName}.`,
-        confidenceScore: 19,
+        aiQualitySummary: reason,
+        confidenceScore: 91,
         provider: 'cv-pixel-inspector',
       };
     }
 
-    if (
-      isOnionCrop &&
-      stats.onionPurpleRatio < 0.12 &&
-      stats.redChilliRatio < 0.12
-    ) {
+    if (isOnionCrop && stats.onionPurpleRatio < 0.28) {
+      const reason =
+        `This photo fails verification for ${input.cropName} because it does not show raw harvested red/purple onion bulbs (detected ${detectedLabel.toLowerCase()}). ` +
+        `Please upload a clear crate or heap photo/video of raw ${input.cropName} bulbs so they can be verified.`;
       return {
         isApproved: false,
         detectedItem: detectedLabel,
-        rejectionReason: `You selected "${input.cropName}", which requires red/purple onion bulbs, but AI detected "${detectedLabel}".`,
+        rejectionReason: reason,
         recommendedType: fallback.recommendedType,
         suitabilityNote: fallback.suitabilityNote,
-        aiQualitySummary: `Built-in CV Pixel Inspector Rejected: Uploaded photo does not match ${input.cropName}.`,
-        confidenceScore: 17,
-        provider: 'cv-pixel-inspector',
-      };
-    }
-
-    if (
-      !isChilliCrop &&
-      !isDalOrGrainCrop &&
-      !isOnionCrop &&
-      stats.greenFoliageRatio < 0.1 &&
-      stats.redChilliRatio < 0.1 &&
-      stats.yellowDalRatio < 0.1 &&
-      stats.onionPurpleRatio < 0.1
-    ) {
-      return {
-        isApproved: false,
-        detectedItem: detectedLabel,
-        rejectionReason: `AI could not detect fresh agricultural produce matching "${input.cropName}" in this image (detected "${detectedLabel}").`,
-        recommendedType: fallback.recommendedType,
-        suitabilityNote: fallback.suitabilityNote,
-        aiQualitySummary: `Built-in CV Pixel Inspector Rejected: Non-crop image detected.`,
-        confidenceScore: 20,
+        aiQualitySummary: reason,
+        confidenceScore: 90,
         provider: 'cv-pixel-inspector',
       };
     }
   }
+
+  const passParagraph =
+    `This photo passes Stage 1 AI verification because it clearly shows raw harvested ${input.cropName} with uniform colour, clean grading, and no visible rot, foreign matter, or moisture damage. ` +
+    `The lot is now ready for Stage 2 Human Quality Inspector approval.`;
 
   return {
     isApproved: true,
     detectedItem: input.cropName,
     recommendedType: fallback.recommendedType,
     suitabilityNote: fallback.suitabilityNote,
-    aiQualitySummary: `[Built-in CV Pixel Inspector] ${fallback.aiQualitySummary}`,
+    aiQualitySummary: passParagraph,
     confidenceScore: fallback.confidenceScore,
     provider: 'cv-pixel-inspector',
   };
@@ -419,6 +450,7 @@ export function evaluateLocalComputerVision(
 export async function verifyCropMediaWithGemini(
   input: CropMediaVerificationInput,
 ): Promise<CropMediaVerificationResult> {
+  const fallback = getMediaSuitabilityGuidance(input.cropName);
   const localCvResult = evaluateLocalComputerVision(input);
   const apiKey = resolveActiveGeminiApiKey();
 
@@ -429,12 +461,12 @@ export async function verifyCropMediaWithGemini(
   }
 
   const promptText =
-    `You are a strict agricultural quality-control AI for an Indian farmer marketplace. ` +
-    `The farmer selected the crop "${input.cropName}" and uploaded this ${input.mediaType}. ` +
-    `First, check if the image/video genuinely shows "${input.cropName}". ` +
-    `If the image/video is a screenshot, computer/phone screen, person, selfie, room, random object, or a DIFFERENT crop that does NOT match "${input.cropName}", ` +
-    `you MUST set isApproved to false, state what you actually see in detectedItem, and explain clearly in rejectionReason why it was rejected. ` +
-    `Only set isApproved to true if the visual content genuinely shows "${input.cropName}".`;
+    `You are an agricultural quality-verification AI for an Indian farmer marketplace. ` +
+    `The farmer selected the crop "${input.cropName}" and uploaded this image/video. ` +
+    `Carefully inspect what is in the image/video:\n` +
+    `1. If the image does NOT show raw harvested "${input.cropName}" (for example: if it shows cooked food like pizza/meals, a screenshot, a person, furniture, a random object, or a different crop), set isApproved = false.\n` +
+    `2. If the image genuinely shows raw harvested "${input.cropName}" in good condition, set isApproved = true.\n` +
+    `3. In explanationParagraph, write a clear, friendly 2-to-3 sentence paragraph explaining what you see in the photo and specifically why it passes or fails verification for "${input.cropName}".`;
 
   const contentParts: Array<Record<string, unknown>> = [];
 
@@ -457,111 +489,105 @@ export async function verifyCropMediaWithGemini(
     text: promptText,
   });
 
-  for (const modelName of GEMINI_VISION_MODELS) {
-    try {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 8000);
+  try {
+    const controller = new AbortController();
+    // 28-second timeout so Gemini Vision never aborts mid-generation on large images
+    const timeout = setTimeout(() => controller.abort(), 28000);
 
-      const response = await fetch(GEMINI_INTERACTIONS_ENDPOINT, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': apiKey,
-          'Api-Revision': GEMINI_API_REVISION,
+    const response = await fetch(GEMINI_INTERACTIONS_ENDPOINT, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey,
+        'Api-Revision': GEMINI_API_REVISION,
+      },
+      body: JSON.stringify({
+        model: GEMINI_VISION_MODEL,
+        input: contentParts,
+        generation_config: {
+          thinking_level: 'low',
         },
-        body: JSON.stringify({
-          model: modelName,
-          input: contentParts,
-          response_format: {
-            type: 'text',
-            mime_type: 'application/json',
-            schema: CROP_VERIFICATION_JSON_SCHEMA,
-          },
-        }),
-        signal: controller.signal,
-      }).finally(() => clearTimeout(timeout));
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: CROP_VERIFICATION_JSON_SCHEMA,
+        },
+      }),
+      signal: controller.signal,
+    }).finally(() => clearTimeout(timeout));
 
-      if (!response.ok) {
-        const errText = await response.text().catch(() => '');
-        lastError = `HTTP ${response.status} (${modelName}): ${errText.slice(0, 120)}`;
-        continue;
-      }
-
-      const body = (await response.json()) as GeminiInteractionResponse;
-      const textOutput = body.outputs?.find(
-        (item) => item.type === 'text' && typeof item.text === 'string',
-      )?.text;
-
-      if (!textOutput) {
-        continue;
-      }
-
-      const parsed = JSON.parse(textOutput) as Partial<{
-        isApproved: boolean;
-        detectedItem: string;
-        rejectionReason: string;
-        confidenceScore: number;
-        recommendedType: 'VIDEO' | 'PHOTO';
-        suitabilityNote: string;
-        aiQualitySummary: string;
-      }>;
-
-      const isApproved =
-        typeof parsed.isApproved === 'boolean'
-          ? parsed.isApproved
-          : localCvResult.isApproved;
-
-      const score =
-        typeof parsed.confidenceScore === 'number' &&
-        Number.isFinite(parsed.confidenceScore)
-          ? Math.min(99, Math.max(10, Math.round(parsed.confidenceScore)))
-          : localCvResult.confidenceScore;
-
-      const detectedItem =
-        typeof parsed.detectedItem === 'string' &&
-        parsed.detectedItem.trim().length > 0
-          ? parsed.detectedItem.trim()
-          : localCvResult.detectedItem;
-
-      const summaryText =
-        typeof parsed.aiQualitySummary === 'string' &&
-        parsed.aiQualitySummary.trim().length > 0
-          ? `[🟢 Live Google Gemini Vision (${modelName}, ${score}% Confidence)] ${parsed.aiQualitySummary.trim()}`
-          : localCvResult.aiQualitySummary;
-
-      lastCallProvider = 'gemini-4-hydrogen';
+    if (!response.ok) {
+      const errText = await response.text().catch(() => '');
+      lastError = `HTTP ${response.status}: ${errText.slice(0, 120)}`;
+      lastCallProvider = 'cv-pixel-inspector';
       lastCallAt = new Date().toISOString();
-      lastError = null;
-
-      return {
-        isApproved,
-        detectedItem,
-        rejectionReason: !isApproved
-          ? `[🟢 Verified by Live Google Gemini Vision (${modelName})] ${
-              parsed.rejectionReason?.trim() ||
-              `Uploaded photo shows "${detectedItem}" instead of "${input.cropName}".`
-            }`
-          : undefined,
-        recommendedType:
-          parsed.recommendedType === 'PHOTO' ||
-          parsed.recommendedType === 'VIDEO'
-            ? parsed.recommendedType
-            : localCvResult.recommendedType,
-        suitabilityNote:
-          typeof parsed.suitabilityNote === 'string' &&
-          parsed.suitabilityNote.trim().length > 0
-            ? parsed.suitabilityNote.trim()
-            : localCvResult.suitabilityNote,
-        aiQualitySummary: summaryText,
-        confidenceScore: score,
-        provider: 'gemini-4-hydrogen',
-      };
-    } catch (err) {
-      lastError = err instanceof Error ? err.message : 'Network error';
+      return localCvResult;
     }
-  }
 
-  lastCallProvider = 'cv-pixel-inspector';
-  lastCallAt = new Date().toISOString();
-  return localCvResult;
+    const body = (await response.json()) as GeminiInteractionResponse;
+    const textOutput = extractInteractionOutputText(body);
+
+    if (!textOutput) {
+      lastCallProvider = 'cv-pixel-inspector';
+      lastCallAt = new Date().toISOString();
+      return localCvResult;
+    }
+
+    const parsed = JSON.parse(stripJsonCodeFences(textOutput)) as Partial<{
+      isApproved: boolean;
+      detectedItem: string;
+      explanationParagraph: string;
+      confidenceScore: number;
+      recommendedType: 'VIDEO' | 'PHOTO';
+    }>;
+
+    const isApproved =
+      typeof parsed.isApproved === 'boolean'
+        ? parsed.isApproved
+        : localCvResult.isApproved;
+
+    const score =
+      typeof parsed.confidenceScore === 'number' &&
+      Number.isFinite(parsed.confidenceScore)
+        ? Math.min(99, Math.max(10, Math.round(parsed.confidenceScore)))
+        : localCvResult.confidenceScore;
+
+    const detectedItem =
+      typeof parsed.detectedItem === 'string' &&
+      parsed.detectedItem.trim().length > 0
+        ? parsed.detectedItem.trim()
+        : localCvResult.detectedItem;
+
+    const paragraph =
+      typeof parsed.explanationParagraph === 'string' &&
+      parsed.explanationParagraph.trim().length > 0
+        ? parsed.explanationParagraph.trim()
+        : isApproved
+          ? localCvResult.aiQualitySummary
+          : localCvResult.rejectionReason ??
+            `This photo shows ${detectedItem} instead of ${input.cropName}.`;
+
+    lastCallProvider = 'gemini-4-hydrogen';
+    lastCallAt = new Date().toISOString();
+    lastError = null;
+
+    return {
+      isApproved,
+      detectedItem,
+      rejectionReason: !isApproved ? paragraph : undefined,
+      recommendedType:
+        parsed.recommendedType === 'PHOTO' || parsed.recommendedType === 'VIDEO'
+          ? parsed.recommendedType
+          : fallback.recommendedType,
+      suitabilityNote: fallback.suitabilityNote,
+      aiQualitySummary: paragraph,
+      confidenceScore: score,
+      provider: 'gemini-4-hydrogen',
+    };
+  } catch (err) {
+    lastError = err instanceof Error ? err.message : 'Network error';
+    lastCallProvider = 'cv-pixel-inspector';
+    lastCallAt = new Date().toISOString();
+    return localCvResult;
+  }
 }

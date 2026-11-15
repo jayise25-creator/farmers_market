@@ -38,7 +38,6 @@ import { Select } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { ApiClientError } from '@/lib/api/client';
 import {
-  configureAndTestGeminiKey,
   getWhatsAppDemoState,
   humanVerifyDemoProduceListing,
   placeDemoBid,
@@ -108,21 +107,42 @@ function parseAnonymousBids(json: string | null): AnonymousBidEntry[] {
   }
 }
 
-async function extractImageVisualStats(dataUrl: string): Promise<string | undefined> {
+async function processAndCompressImage(dataUrl: string): Promise<{
+  compressedDataUrl: string;
+  visualStats?: string;
+}> {
   if (typeof window === 'undefined' || !dataUrl.startsWith('data:image/')) {
-    return undefined;
+    return { compressedDataUrl: dataUrl };
   }
   return new Promise((resolve) => {
     const img = new Image();
     img.onload = () => {
       try {
+        // 1. Create compressed max-512px JPEG so Gemini Vision analyzes it in ~2 seconds
+        const maxDim = 512;
+        const scale = Math.min(
+          1,
+          maxDim / Math.max(img.naturalWidth || 512, img.naturalHeight || 512),
+        );
+        const compCanvas = document.createElement('canvas');
+        compCanvas.width = Math.max(1, Math.round((img.naturalWidth || 512) * scale));
+        compCanvas.height = Math.max(1, Math.round((img.naturalHeight || 512) * scale));
+        const compCtx = compCanvas.getContext('2d');
+        if (compCtx) {
+          compCtx.drawImage(img, 0, 0, compCanvas.width, compCanvas.height);
+        }
+        const compressedDataUrl = compCtx
+          ? compCanvas.toDataURL('image/jpeg', 0.8)
+          : dataUrl;
+
+        // 2. Compute 64x64 pixel histogram stats
         const size = 64;
         const canvas = document.createElement('canvas');
         canvas.width = size;
         canvas.height = size;
         const ctx = canvas.getContext('2d');
         if (!ctx) {
-          resolve(undefined);
+          resolve({ compressedDataUrl });
           return;
         }
         ctx.drawImage(img, 0, 0, size, size);
@@ -151,21 +171,21 @@ async function extractImageVisualStats(dataUrl: string): Promise<string | undefi
             }
           }
 
-          if (r < 42 && g < 42 && b < 48) {
+          if (r < 48 && g < 48 && b < 52) {
             darkUi++;
           }
-          if (r > 95 && r > g * 1.32 && r > b * 1.38) {
+          if (r > 100 && r > g * 1.65 && r > b * 1.65 && g < 95) {
             redChilli++;
           }
-          if (r > 80 && b > 45 && r > g * 1.15 && b > g * 0.85) {
+          if (r > 75 && b > 45 && r > g * 1.25 && b >= g * 0.92) {
             onionPurple++;
           }
           if (
-            r > 135 &&
-            g > 95 &&
-            b < g * 0.78 &&
-            r >= g * 0.9 &&
-            r <= g * 1.65
+            r > 140 &&
+            g > 100 &&
+            b < g * 0.72 &&
+            r >= g * 0.95 &&
+            r <= g * 1.55
           ) {
             yellowDal++;
           }
@@ -193,8 +213,9 @@ async function extractImageVisualStats(dataUrl: string): Promise<string | undefi
           }
         }
 
-        resolve(
-          JSON.stringify({
+        resolve({
+          compressedDataUrl,
+          visualStats: JSON.stringify({
             flatUiRatio: Number((flatUi / total).toFixed(3)),
             darkUiRatio: Number((darkUi / total).toFixed(3)),
             redChilliRatio: Number((redChilli / total).toFixed(3)),
@@ -206,12 +227,12 @@ async function extractImageVisualStats(dataUrl: string): Promise<string | undefi
             width: img.naturalWidth,
             height: img.naturalHeight,
           }),
-        );
+        });
       } catch {
-        resolve(undefined);
+        resolve({ compressedDataUrl: dataUrl });
       }
     };
-    img.onerror = () => resolve(undefined);
+    img.onerror = () => resolve({ compressedDataUrl: dataUrl });
     img.src = dataUrl;
   });
 }
@@ -337,10 +358,6 @@ export default function WhatsAppAndLiveBiddingDemoPage() {
   const [marketNotice, setMarketNotice] = React.useState<string | null>(null);
 
   const [chatInput, setChatInput] = React.useState('');
-  const [geminiKeyInput, setGeminiKeyInput] = React.useState('');
-  const [geminiTestNotice, setGeminiTestNotice] = React.useState<string | null>(
-    null,
-  );
   const [selectedBidder, setSelectedBidder] = React.useState<string>(
     VERIFIED_BIDDERS[0].name,
   );
@@ -542,32 +559,6 @@ export default function WhatsAppAndLiveBiddingDemoPage() {
     }
   }
 
-  async function handleTestGeminiKey(e: React.FormEvent) {
-    e.preventDefault();
-    if (busyAction) return;
-    setBusyAction('TEST_GEMINI');
-    setError(null);
-    setGeminiTestNotice(null);
-    try {
-      const res = await configureAndTestGeminiKey(geminiKeyInput.trim());
-      setState((prev) =>
-        prev ? { ...prev, aiEngineStatus: res.status } : prev,
-      );
-      setGeminiTestNotice(res.message);
-      if (res.ok) {
-        setGeminiKeyInput('');
-      }
-    } catch (err) {
-      setError(
-        err instanceof ApiClientError
-          ? err.message
-          : 'Unable to test Gemini API key.',
-      );
-    } finally {
-      setBusyAction(null);
-    }
-  }
-
   const rightSlot = (
     <div className="flex items-center gap-2">
       <Link href="/admin/verification">
@@ -605,74 +596,6 @@ export default function WhatsAppAndLiveBiddingDemoPage() {
             </p>
           </div>
         </div>
-
-        {/* Live Gemini AI Status & 1-Click Key Tester Banner */}
-        <Card className="border-zinc-300 bg-white">
-          <CardContent className="flex flex-col gap-3 p-3.5 sm:flex-row sm:items-center sm:justify-between">
-            <div className="space-y-1 text-xs">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="font-bold text-zinc-900">
-                  🤖 AI Engine Status:
-                </span>
-                <span
-                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
-                    state?.aiEngineStatus?.configured
-                      ? 'bg-emerald-100 text-emerald-900'
-                      : 'bg-amber-100 text-amber-900'
-                  }`}
-                >
-                  {state?.aiEngineStatus?.activeProviderLabel ??
-                    '🟠 No GEMINI_API_KEY Set — Using Built-in CV Pixel Inspector'}
-                </span>
-                {state?.aiEngineStatus?.lastCallProvider ? (
-                  <span className="rounded bg-zinc-100 px-2 py-0.5 text-[10px] font-medium text-zinc-700">
-                    Last Photo Checked By:{' '}
-                    {state.aiEngineStatus.lastCallProvider ===
-                    'gemini-4-hydrogen'
-                      ? '🟢 Live Google Gemini Vision'
-                      : '🟠 Built-in CV Pixel Inspector'}
-                  </span>
-                ) : null}
-              </div>
-              {geminiTestNotice ? (
-                <p className="font-semibold text-emerald-800">
-                  {geminiTestNotice}
-                </p>
-              ) : state?.aiEngineStatus?.lastError ? (
-                <p className="text-[11px] text-rose-700">
-                  Last Gemini API Notice: {state.aiEngineStatus.lastError}
-                </p>
-              ) : (
-                <p className="text-[11px] text-zinc-600">
-                  Paste your <code>AIza...</code> key from Google AI Studio on the right and click <strong>Connect &amp; Test Gemini</strong> to verify live Gemini Vision in 1 click!
-                </p>
-              )}
-            </div>
-
-            <form
-              onSubmit={(e) => void handleTestGeminiKey(e)}
-              className="flex items-center gap-2"
-            >
-              <Input
-                type="password"
-                value={geminiKeyInput}
-                onChange={(e) => setGeminiKeyInput(e.target.value)}
-                placeholder="Paste AIza... Gemini Key here"
-                className="h-8 w-56 text-xs"
-              />
-              <Button
-                type="submit"
-                size="sm"
-                disabled={busyAction !== null}
-                className="h-8 shrink-0 text-xs"
-              >
-                {busyAction === 'TEST_GEMINI'
-                  ? 'Testing...'
-                  : 'Connect & Test Gemini'}
-              </Button>
-            </form>
-          </CardContent>
-        </Card>
 
         {error ? (
           <Alert variant="destructive">
@@ -897,19 +820,24 @@ export default function WhatsAppAndLiveBiddingDemoPage() {
                         if (file.size <= 10 * 1024 * 1024) {
                           const reader = new FileReader();
                           reader.onload = async () => {
-                            const dataUrl =
+                            const rawDataUrl =
                               typeof reader.result === 'string'
                                 ? reader.result
                                 : undefined;
-                            const visualStats = dataUrl
-                              ? await extractImageVisualStats(dataUrl)
+                            const processed = rawDataUrl
+                              ? await processAndCompressImage(rawDataUrl)
                               : undefined;
                             void handleSendWhatsApp({
                               buttonAction,
-                              mediaBase64: dataUrl,
-                              mediaMimeType: mimeType,
+                              mediaBase64:
+                                processed?.compressedDataUrl ?? rawDataUrl,
+                              mediaMimeType: processed?.compressedDataUrl?.startsWith(
+                                'data:image/jpeg',
+                              )
+                                ? 'image/jpeg'
+                                : mimeType,
                               mediaFileName: file.name,
-                              mediaVisualStats: visualStats,
+                              mediaVisualStats: processed?.visualStats,
                               actionKey: 'FILE_UPLOAD',
                             });
                           };
