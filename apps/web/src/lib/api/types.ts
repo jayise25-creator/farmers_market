@@ -275,10 +275,20 @@ export interface DemoProduceListing {
   updatedAt: string;
 }
 
+export interface GeminiEngineStatus {
+  configured: boolean;
+  maskedKey: string | null;
+  activeProviderLabel: string;
+  lastCallProvider: 'gemini-4-hydrogen' | 'cv-pixel-inspector' | null;
+  lastCallAt: string | null;
+  lastError: string | null;
+}
+
 export interface WhatsAppDemoStateResponse {
   conversation: WhatsAppConversation;
   messages: WhatsAppMessage[];
   listings: DemoProduceListing[];
+  aiEngineStatus?: GeminiEngineStatus;
 }
 
 export interface PlaceDemoBidResponse extends WhatsAppDemoStateResponse {

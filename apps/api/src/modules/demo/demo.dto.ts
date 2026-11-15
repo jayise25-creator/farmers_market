@@ -103,3 +103,10 @@ export class DemoHumanVerifyProduceDto {
   @MaxLength(1000)
   inspectorNotes?: string;
 }
+
+export class DemoSetGeminiKeyDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  apiKey?: string;
+}

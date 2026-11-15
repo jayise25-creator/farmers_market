@@ -52,6 +52,8 @@ import {
 } from './demo-whatsapp.helper';
 import {
   type CropMediaVerificationResult,
+  getGeminiEngineStatus,
+  testGeminiConnection,
   verifyCropMediaWithGemini,
 } from './gemini-crop-verifier';
 
@@ -330,7 +332,13 @@ export class DemoService {
       },
       messages: conversation.messages,
       listings,
+      aiEngineStatus: getGeminiEngineStatus(),
     };
+  }
+
+  async configureAndTestGeminiKey(apiKey?: string) {
+    this.assertDemoEnabled();
+    return testGeminiConnection(apiKey);
   }
 
   async humanVerifyProduceListing(

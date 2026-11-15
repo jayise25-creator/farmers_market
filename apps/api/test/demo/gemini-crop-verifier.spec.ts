@@ -115,7 +115,7 @@ describe('verifyCropMediaWithGemini', () => {
     expect(result.provider).toBe('gemini-4-hydrogen');
     expect(result.confidenceScore).toBe(98);
     expect(result.aiQualitySummary).toContain(
-      'Gemini Vision (gemini-4-hydrogen, 98% Confidence)',
+      'Live Google Gemini Vision (gemini-4-hydrogen, 98% Confidence)',
     );
   });
 });

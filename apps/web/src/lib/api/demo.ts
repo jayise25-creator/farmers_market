@@ -3,6 +3,7 @@ import { getStoredTokens, setStoredTokens } from './token-storage';
 import type {
   AuthTokens,
   DemoWhatsAppLocale,
+  GeminiEngineStatus,
   PlaceDemoBidResponse,
   VerificationCaseDetail,
   VerificationCasesListResponse,
@@ -157,4 +158,17 @@ export function humanVerifyDemoProduceListing(
       body: JSON.stringify(payload),
     },
   );
+}
+
+export function configureAndTestGeminiKey(apiKey: string): Promise<{
+  ok: boolean;
+  status: GeminiEngineStatus;
+  latencyMs: number;
+  message: string;
+}> {
+  return apiRequest('/demo/gemini-key', {
+    method: 'POST',
+    skipAuthRefresh: true,
+    body: JSON.stringify({ apiKey }),
+  });
 }

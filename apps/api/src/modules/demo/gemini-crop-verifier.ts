@@ -33,10 +33,123 @@ export interface CropMediaVerificationResult {
   provider: 'gemini-4-hydrogen' | 'cv-pixel-inspector';
 }
 
+export interface GeminiEngineStatus {
+  configured: boolean;
+  maskedKey: string | null;
+  activeProviderLabel: string;
+  lastCallProvider: 'gemini-4-hydrogen' | 'cv-pixel-inspector' | null;
+  lastCallAt: string | null;
+  lastError: string | null;
+}
+
 const GEMINI_INTERACTIONS_ENDPOINT =
   'https://generativelanguage.googleapis.com/v1beta/interactions';
 const GEMINI_API_REVISION = '2026-05-20';
-const GEMINI_VISION_MODEL = 'gemini-4-hydrogen';
+const GEMINI_VISION_MODELS = ['gemini-4-hydrogen', 'gemini-flash-latest'] as const;
+
+let runtimeGeminiKey = '';
+let lastCallProvider: 'gemini-4-hydrogen' | 'cv-pixel-inspector' | null = null;
+let lastCallAt: string | null = null;
+let lastError: string | null = null;
+
+export function resolveActiveGeminiApiKey(): string {
+  return (
+    runtimeGeminiKey ||
+    process.env.GEMINI_API_KEY ||
+    process.env.AI_API_KEY ||
+    ''
+  ).trim();
+}
+
+export function setRuntimeGeminiApiKey(apiKey: string): void {
+  runtimeGeminiKey = apiKey.trim();
+  process.env.GEMINI_API_KEY = runtimeGeminiKey;
+  lastError = null;
+}
+
+export function getGeminiEngineStatus(): GeminiEngineStatus {
+  const key = resolveActiveGeminiApiKey();
+  const configured = key.length >= 10;
+  const maskedKey = configured
+    ? `${key.slice(0, 6)}...${key.slice(-4)}`
+    : null;
+  return {
+    configured,
+    maskedKey,
+    activeProviderLabel: configured
+      ? `🟢 Live Google Gemini Vision API Active (${maskedKey})`
+      : '🟠 No GEMINI_API_KEY Set — Using Built-in CV Pixel Inspector',
+    lastCallProvider,
+    lastCallAt,
+    lastError,
+  };
+}
+
+export async function testGeminiConnection(
+  candidateKey?: string,
+): Promise<{
+  ok: boolean;
+  status: GeminiEngineStatus;
+  latencyMs: number;
+  message: string;
+}> {
+  if (typeof candidateKey === 'string' && candidateKey.trim().length > 0) {
+    setRuntimeGeminiApiKey(candidateKey);
+  }
+  const apiKey = resolveActiveGeminiApiKey();
+  const start = Date.now();
+
+  if (!apiKey) {
+    return {
+      ok: false,
+      status: getGeminiEngineStatus(),
+      latencyMs: 0,
+      message: 'No Gemini API key provided. Paste your AIza... key from Google AI Studio.',
+    };
+  }
+
+  for (const model of GEMINI_VISION_MODELS) {
+    try {
+      const response = await fetch(GEMINI_INTERACTIONS_ENDPOINT, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+          'Api-Revision': GEMINI_API_REVISION,
+        },
+        body: JSON.stringify({
+          model,
+          input: 'Reply with the single word READY.',
+        }),
+      });
+
+      if (response.ok) {
+        const latencyMs = Date.now() - start;
+        lastCallProvider = 'gemini-4-hydrogen';
+        lastCallAt = new Date().toISOString();
+        lastError = null;
+        return {
+          ok: true,
+          status: getGeminiEngineStatus(),
+          latencyMs,
+          message: `Connected to Google Gemini API (${model}) in ${latencyMs}ms! All crop photos are now verified live by Gemini Vision.`,
+        };
+      } else {
+        const errText = await response.text().catch(() => '');
+        lastError = `HTTP ${response.status}: ${errText.slice(0, 160)}`;
+      }
+    } catch (err) {
+      lastError = err instanceof Error ? err.message : 'Network error';
+    }
+  }
+
+  return {
+    ok: false,
+    status: getGeminiEngineStatus(),
+    latencyMs: Date.now() - start,
+    message: `Could not verify Gemini key (${lastError ?? 'check key in Google AI Studio'}).`,
+  };
+}
 
 const CROP_VERIFICATION_JSON_SCHEMA = {
   type: 'object',
@@ -188,7 +301,7 @@ export function evaluateLocalComputerVision(
       rejectionReason: `You selected "${input.cropName}", but uploaded "${fileName || 'a screenshot/UI image'}". Stage 1 AI only approves real photos/videos of ${input.cropName}.`,
       recommendedType: fallback.recommendedType,
       suitabilityNote: fallback.suitabilityNote,
-      aiQualitySummary: `AI Rejected: Image does not show ${input.cropName}.`,
+      aiQualitySummary: `Built-in CV Pixel Inspector Rejected: Image does not show ${input.cropName}.`,
       confidenceScore: 14,
       provider: 'cv-pixel-inspector',
     };
@@ -206,13 +319,12 @@ export function evaluateLocalComputerVision(
         rejectionReason: `AI detected a digital screen/UI screenshot instead of a real camera photo of "${input.cropName}".`,
         recommendedType: fallback.recommendedType,
         suitabilityNote: fallback.suitabilityNote,
-        aiQualitySummary: `AI Rejected: Digital screenshot detected instead of ${input.cropName}.`,
+        aiQualitySummary: `Built-in CV Pixel Inspector Rejected: Digital screenshot detected instead of ${input.cropName}.`,
         confidenceScore: 11,
         provider: 'cv-pixel-inspector',
       };
     }
 
-    // Check crop-specific visual color signatures
     const isChilliCrop =
       cropLower.includes('chilli') ||
       cropLower.includes('mirch') ||
@@ -235,7 +347,7 @@ export function evaluateLocalComputerVision(
         rejectionReason: `You selected "${input.cropName}", which requires deep red chilli pods, but AI detected "${detectedLabel}" (red pod coverage only ${Math.round(stats.redChilliRatio * 100)}%).`,
         recommendedType: fallback.recommendedType,
         suitabilityNote: fallback.suitabilityNote,
-        aiQualitySummary: `AI Rejected: Uploaded photo does not match ${input.cropName}.`,
+        aiQualitySummary: `Built-in CV Pixel Inspector Rejected: Uploaded photo does not match ${input.cropName}.`,
         confidenceScore: 18,
         provider: 'cv-pixel-inspector',
       };
@@ -248,7 +360,7 @@ export function evaluateLocalComputerVision(
         rejectionReason: `You selected "${input.cropName}", which requires yellow/golden split pulse grains, but AI detected "${detectedLabel}" (yellow grain coverage only ${Math.round(stats.yellowDalRatio * 100)}%).`,
         recommendedType: fallback.recommendedType,
         suitabilityNote: fallback.suitabilityNote,
-        aiQualitySummary: `AI Rejected: Uploaded photo does not match ${input.cropName}.`,
+        aiQualitySummary: `Built-in CV Pixel Inspector Rejected: Uploaded photo does not match ${input.cropName}.`,
         confidenceScore: 19,
         provider: 'cv-pixel-inspector',
       };
@@ -265,7 +377,7 @@ export function evaluateLocalComputerVision(
         rejectionReason: `You selected "${input.cropName}", which requires red/purple onion bulbs, but AI detected "${detectedLabel}".`,
         recommendedType: fallback.recommendedType,
         suitabilityNote: fallback.suitabilityNote,
-        aiQualitySummary: `AI Rejected: Uploaded photo does not match ${input.cropName}.`,
+        aiQualitySummary: `Built-in CV Pixel Inspector Rejected: Uploaded photo does not match ${input.cropName}.`,
         confidenceScore: 17,
         provider: 'cv-pixel-inspector',
       };
@@ -286,7 +398,7 @@ export function evaluateLocalComputerVision(
         rejectionReason: `AI could not detect fresh agricultural produce matching "${input.cropName}" in this image (detected "${detectedLabel}").`,
         recommendedType: fallback.recommendedType,
         suitabilityNote: fallback.suitabilityNote,
-        aiQualitySummary: `AI Rejected: Non-crop image detected.`,
+        aiQualitySummary: `Built-in CV Pixel Inspector Rejected: Non-crop image detected.`,
         confidenceScore: 20,
         provider: 'cv-pixel-inspector',
       };
@@ -298,7 +410,7 @@ export function evaluateLocalComputerVision(
     detectedItem: input.cropName,
     recommendedType: fallback.recommendedType,
     suitabilityNote: fallback.suitabilityNote,
-    aiQualitySummary: fallback.aiQualitySummary,
+    aiQualitySummary: `[Built-in CV Pixel Inspector] ${fallback.aiQualitySummary}`,
     confidenceScore: fallback.confidenceScore,
     provider: 'cv-pixel-inspector',
   };
@@ -307,138 +419,149 @@ export function evaluateLocalComputerVision(
 export async function verifyCropMediaWithGemini(
   input: CropMediaVerificationInput,
 ): Promise<CropMediaVerificationResult> {
-  // Always run the fast local Computer Vision pixel/screenshot pre-check first
   const localCvResult = evaluateLocalComputerVision(input);
-  const apiKey = (
-    process.env.GEMINI_API_KEY ||
-    process.env.AI_API_KEY ||
-    ''
-  ).trim();
+  const apiKey = resolveActiveGeminiApiKey();
 
   if (!apiKey) {
+    lastCallProvider = 'cv-pixel-inspector';
+    lastCallAt = new Date().toISOString();
     return localCvResult;
   }
 
-  try {
-    const promptText =
-      `You are a strict agricultural quality-control AI for an Indian farmer marketplace. ` +
-      `The farmer selected the crop "${input.cropName}" and uploaded this ${input.mediaType}. ` +
-      `First, check if the image/video genuinely shows "${input.cropName}". ` +
-      `If the image/video is a screenshot, computer/phone screen, person, selfie, room, random object, or a DIFFERENT crop that does NOT match "${input.cropName}", ` +
-      `you MUST set isApproved to false, state what you actually see in detectedItem, and explain clearly in rejectionReason why it was rejected. ` +
-      `Only set isApproved to true if the visual content genuinely shows "${input.cropName}".`;
+  const promptText =
+    `You are a strict agricultural quality-control AI for an Indian farmer marketplace. ` +
+    `The farmer selected the crop "${input.cropName}" and uploaded this ${input.mediaType}. ` +
+    `First, check if the image/video genuinely shows "${input.cropName}". ` +
+    `If the image/video is a screenshot, computer/phone screen, person, selfie, room, random object, or a DIFFERENT crop that does NOT match "${input.cropName}", ` +
+    `you MUST set isApproved to false, state what you actually see in detectedItem, and explain clearly in rejectionReason why it was rejected. ` +
+    `Only set isApproved to true if the visual content genuinely shows "${input.cropName}".`;
 
-    const contentParts: Array<Record<string, unknown>> = [];
+  const contentParts: Array<Record<string, unknown>> = [];
 
-    if (input.mediaBase64) {
-      const cleanBase64 = stripDataUrlPrefix(input.mediaBase64);
-      const mimeType =
-        input.mediaMimeType?.trim() ||
-        (input.mediaType === 'PHOTO' ? 'image/jpeg' : 'video/mp4');
-      const isVideo = mimeType.startsWith('video/');
-
-      contentParts.push({
-        type: isVideo ? 'video' : 'image',
-        data: cleanBase64,
-        mime_type: mimeType,
-      });
-    }
+  if (input.mediaBase64) {
+    const cleanBase64 = stripDataUrlPrefix(input.mediaBase64);
+    const mimeType =
+      input.mediaMimeType?.trim() ||
+      (input.mediaType === 'PHOTO' ? 'image/jpeg' : 'video/mp4');
+    const isVideo = mimeType.startsWith('video/');
 
     contentParts.push({
-      type: 'text',
-      text: promptText,
+      type: isVideo ? 'video' : 'image',
+      data: cleanBase64,
+      mime_type: mimeType,
     });
-
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 8000);
-
-    const response = await fetch(GEMINI_INTERACTIONS_ENDPOINT, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': apiKey,
-        'Api-Revision': GEMINI_API_REVISION,
-      },
-      body: JSON.stringify({
-        model: GEMINI_VISION_MODEL,
-        input: contentParts,
-        response_format: {
-          type: 'text',
-          mime_type: 'application/json',
-          schema: CROP_VERIFICATION_JSON_SCHEMA,
-        },
-      }),
-      signal: controller.signal,
-    }).finally(() => clearTimeout(timeout));
-
-    if (!response.ok) {
-      return localCvResult;
-    }
-
-    const body = (await response.json()) as GeminiInteractionResponse;
-    const textOutput = body.outputs?.find(
-      (item) => item.type === 'text' && typeof item.text === 'string',
-    )?.text;
-
-    if (!textOutput) {
-      return localCvResult;
-    }
-
-    const parsed = JSON.parse(textOutput) as Partial<{
-      isApproved: boolean;
-      detectedItem: string;
-      rejectionReason: string;
-      confidenceScore: number;
-      recommendedType: 'VIDEO' | 'PHOTO';
-      suitabilityNote: string;
-      aiQualitySummary: string;
-    }>;
-
-    const isApproved =
-      typeof parsed.isApproved === 'boolean'
-        ? parsed.isApproved
-        : localCvResult.isApproved;
-
-    const score =
-      typeof parsed.confidenceScore === 'number' &&
-      Number.isFinite(parsed.confidenceScore)
-        ? Math.min(99, Math.max(10, Math.round(parsed.confidenceScore)))
-        : localCvResult.confidenceScore;
-
-    const detectedItem =
-      typeof parsed.detectedItem === 'string' &&
-      parsed.detectedItem.trim().length > 0
-        ? parsed.detectedItem.trim()
-        : localCvResult.detectedItem;
-
-    const summaryText =
-      typeof parsed.aiQualitySummary === 'string' &&
-      parsed.aiQualitySummary.trim().length > 0
-        ? `Gemini Vision (${GEMINI_VISION_MODEL}, ${score}% Confidence): ${parsed.aiQualitySummary.trim()}`
-        : localCvResult.aiQualitySummary;
-
-    return {
-      isApproved,
-      detectedItem,
-      rejectionReason: !isApproved
-        ? parsed.rejectionReason?.trim() ||
-          localCvResult.rejectionReason ||
-          `Uploaded photo shows "${detectedItem}" instead of "${input.cropName}".`
-        : undefined,
-      recommendedType:
-        parsed.recommendedType === 'PHOTO' || parsed.recommendedType === 'VIDEO'
-          ? parsed.recommendedType
-          : localCvResult.recommendedType,
-      suitabilityNote:
-        typeof parsed.suitabilityNote === 'string' &&
-        parsed.suitabilityNote.trim().length > 0
-          ? parsed.suitabilityNote.trim()
-          : localCvResult.suitabilityNote,
-      aiQualitySummary: summaryText,
-      confidenceScore: score,
-      provider: 'gemini-4-hydrogen',
-    };
-  } catch {
-    return localCvResult;
   }
+
+  contentParts.push({
+    type: 'text',
+    text: promptText,
+  });
+
+  for (const modelName of GEMINI_VISION_MODELS) {
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 8000);
+
+      const response = await fetch(GEMINI_INTERACTIONS_ENDPOINT, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+          'Api-Revision': GEMINI_API_REVISION,
+        },
+        body: JSON.stringify({
+          model: modelName,
+          input: contentParts,
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: CROP_VERIFICATION_JSON_SCHEMA,
+          },
+        }),
+        signal: controller.signal,
+      }).finally(() => clearTimeout(timeout));
+
+      if (!response.ok) {
+        const errText = await response.text().catch(() => '');
+        lastError = `HTTP ${response.status} (${modelName}): ${errText.slice(0, 120)}`;
+        continue;
+      }
+
+      const body = (await response.json()) as GeminiInteractionResponse;
+      const textOutput = body.outputs?.find(
+        (item) => item.type === 'text' && typeof item.text === 'string',
+      )?.text;
+
+      if (!textOutput) {
+        continue;
+      }
+
+      const parsed = JSON.parse(textOutput) as Partial<{
+        isApproved: boolean;
+        detectedItem: string;
+        rejectionReason: string;
+        confidenceScore: number;
+        recommendedType: 'VIDEO' | 'PHOTO';
+        suitabilityNote: string;
+        aiQualitySummary: string;
+      }>;
+
+      const isApproved =
+        typeof parsed.isApproved === 'boolean'
+          ? parsed.isApproved
+          : localCvResult.isApproved;
+
+      const score =
+        typeof parsed.confidenceScore === 'number' &&
+        Number.isFinite(parsed.confidenceScore)
+          ? Math.min(99, Math.max(10, Math.round(parsed.confidenceScore)))
+          : localCvResult.confidenceScore;
+
+      const detectedItem =
+        typeof parsed.detectedItem === 'string' &&
+        parsed.detectedItem.trim().length > 0
+          ? parsed.detectedItem.trim()
+          : localCvResult.detectedItem;
+
+      const summaryText =
+        typeof parsed.aiQualitySummary === 'string' &&
+        parsed.aiQualitySummary.trim().length > 0
+          ? `[🟢 Live Google Gemini Vision (${modelName}, ${score}% Confidence)] ${parsed.aiQualitySummary.trim()}`
+          : localCvResult.aiQualitySummary;
+
+      lastCallProvider = 'gemini-4-hydrogen';
+      lastCallAt = new Date().toISOString();
+      lastError = null;
+
+      return {
+        isApproved,
+        detectedItem,
+        rejectionReason: !isApproved
+          ? `[🟢 Verified by Live Google Gemini Vision (${modelName})] ${
+              parsed.rejectionReason?.trim() ||
+              `Uploaded photo shows "${detectedItem}" instead of "${input.cropName}".`
+            }`
+          : undefined,
+        recommendedType:
+          parsed.recommendedType === 'PHOTO' ||
+          parsed.recommendedType === 'VIDEO'
+            ? parsed.recommendedType
+            : localCvResult.recommendedType,
+        suitabilityNote:
+          typeof parsed.suitabilityNote === 'string' &&
+          parsed.suitabilityNote.trim().length > 0
+            ? parsed.suitabilityNote.trim()
+            : localCvResult.suitabilityNote,
+        aiQualitySummary: summaryText,
+        confidenceScore: score,
+        provider: 'gemini-4-hydrogen',
+      };
+    } catch (err) {
+      lastError = err instanceof Error ? err.message : 'Network error';
+    }
+  }
+
+  lastCallProvider = 'cv-pixel-inspector';
+  lastCallAt = new Date().toISOString();
+  return localCvResult;
 }

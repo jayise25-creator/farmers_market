@@ -18,6 +18,7 @@ import { AuthCryptoService } from '../auth/auth-crypto.service';
 import {
   DemoHumanVerifyProduceDto,
   DemoPlaceBidDto,
+  DemoSetGeminiKeyDto,
   DemoVerificationDecisionDto,
   DemoWhatsAppSendDto,
   SwitchDemoPersonaDto,
@@ -86,6 +87,12 @@ export class DemoController {
     @Body() body: DemoHumanVerifyProduceDto,
   ) {
     return this.demoService.humanVerifyProduceListing(id, body);
+  }
+
+  @Post('gemini-key')
+  @HttpCode(HttpStatus.OK)
+  configureAndTestGeminiKey(@Body() body: DemoSetGeminiKeyDto) {
+    return this.demoService.configureAndTestGeminiKey(body.apiKey);
   }
 
   private tryExtractUserId(authorization?: string): string | null {
