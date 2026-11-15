@@ -1,0 +1,71 @@
+import { Type } from 'class-transformer';
+import {
+  IsIn,
+  IsInt,
+  IsOptional,
+  IsString,
+  IsUUID,
+  MaxLength,
+  Min,
+  MinLength,
+} from 'class-validator';
+import type { DemoPersonaKey } from './demo-seed.util';
+
+export const DEMO_PERSONA_KEYS: DemoPersonaKey[] = [
+  'BUYER_DRAFT',
+  'BUYER_PENDING_KYC',
+  'BUYER_MORE_INFO',
+  'BUYER_VERIFIED',
+  'VERIFICATION_OFFICER',
+];
+
+export class SwitchDemoPersonaDto {
+  @IsIn(DEMO_PERSONA_KEYS)
+  persona!: DemoPersonaKey;
+}
+
+export class DemoVerificationDecisionDto {
+  @IsIn(['APPROVED', 'MORE_INFO_REQUESTED', 'REJECTED'])
+  decision!: 'APPROVED' | 'MORE_INFO_REQUESTED' | 'REJECTED';
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  officerNotes?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  notes?: string;
+}
+
+export class DemoWhatsAppSendDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  text?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  buttonAction?: string;
+
+  @IsOptional()
+  @IsIn(['en', 'hi', 'kn'])
+  locale?: 'en' | 'hi' | 'kn';
+}
+
+export class DemoPlaceBidDto {
+  @IsUUID()
+  listingId!: string;
+
+  @IsString()
+  @MinLength(2)
+  @MaxLength(200)
+  bidderName!: string;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  bidPerKg!: number;
+}

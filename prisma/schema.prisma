@@ -1,0 +1,766 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum UserStatus {
+  ACTIVE
+  SUSPENDED
+  DEACTIVATED
+}
+
+enum OrganisationMemberRole {
+  OWNER
+  ORGANISATION_ADMINISTRATOR
+  BUYER
+  FINANCE_VIEWER
+}
+
+enum OrganisationMembershipStatus {
+  INVITED
+  ACTIVE
+  DECLINED
+  REVOKED
+  EXPIRED
+}
+
+enum OtpPurpose {
+  REGISTRATION
+  LOGIN
+}
+
+enum OtpChallengeStatus {
+  PENDING
+  VERIFIED
+  EXPIRED
+  LOCKED
+}
+
+enum OtpDeliveryChannel {
+  SMS
+  WHATSAPP
+  TEST
+}
+
+enum AuthSessionRevocationReason {
+  LOGOUT
+  USER_REVOCATION
+  REFRESH_REUSE
+  ACCOUNT_SUSPENDED
+  ADMINISTRATIVE
+  ORGANISATION_ACCESS_REVOKED
+}
+
+enum OrganisationInvitationStatus {
+  PENDING
+  ACCEPTED
+  REVOKED
+  EXPIRED
+}
+
+enum FarmerOnboardingStatus {
+  NOT_STARTED
+  PROFILE_IN_PROGRESS
+  COMPLETE
+}
+
+enum BuyerEligibilityStatus {
+  PENDING
+  ELIGIBLE
+  INELIGIBLE
+  SUSPENDED
+}
+
+enum BuyerOnboardingStatus {
+  NOT_STARTED
+  DRAFT
+  SUBMITTED
+}
+
+enum BuyerType {
+  INDIVIDUAL
+  ORGANISATION
+}
+
+enum VerificationType {
+  MOBILE
+  IDENTITY
+  FARM
+  PRODUCE
+  BUYER_ELIGIBILITY
+}
+
+enum VerificationStatus {
+  NOT_STARTED
+  PENDING
+  IN_REVIEW
+  UNDER_REVIEW
+  MORE_INFO_REQUESTED
+  APPROVED
+  REJECTED
+  EXPIRED
+}
+
+enum VerificationSubmissionStatus {
+  PENDING
+  UNDER_REVIEW
+  MORE_INFO_REQUESTED
+  APPROVED
+  REJECTED
+}
+
+enum VerificationDocumentType {
+  IDENTITY_PAN
+  GST_CERTIFICATE
+  MANDI_APMC_LICENSE
+  FARM_LAND_RECORD
+  BUSINESS_REGISTRATION
+}
+
+enum VerificationSubjectType {
+  BUYER_INDIVIDUAL
+  BUYER_ORGANISATION
+  FARMER
+}
+
+enum VerificationAuditAction {
+  SUBMITTED
+  DOCUMENT_ADDED
+  APPROVED
+  REJECTED
+  MORE_INFO_REQUESTED
+}
+
+enum WhatsAppConversationState {
+  IDLE
+  ASK_CROP
+  ASK_QTY
+  ASK_PRICE
+  AWAITING_DECISION
+}
+
+enum WhatsAppMessageDirection {
+  INBOUND
+  OUTBOUND
+}
+
+enum DemoProduceListingStatus {
+  OPEN_FOR_BIDS
+  BID_RECEIVED
+  FARMER_ACCEPTED
+  FARMER_REJECTED
+}
+
+enum ListingStatus {
+  DRAFT
+  PENDING_REVIEW
+  PUBLISHED
+  PAUSED
+  CLOSED
+}
+
+enum MediaAccessLevel {
+  PRIVATE
+  RESTRICTED
+  LISTING_PUBLIC
+}
+
+enum NotificationChannel {
+  IN_APP
+  WHATSAPP
+  SMS
+  EMAIL
+}
+
+enum NotificationStatus {
+  PENDING
+  SENT
+  FAILED
+  READ
+}
+
+enum ConsentStatus {
+  GRANTED
+  WITHDRAWN
+}
+
+enum AuditCategory {
+  SECURITY
+  ADMINISTRATION
+  VERIFICATION
+  FINANCIAL
+  SENSITIVE_ACCESS
+  DATA_GOVERNANCE
+}
+
+model User {
+  id                    String                   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  phoneNumber           String                   @unique @db.VarChar(32)
+  email                 String?                  @unique @db.VarChar(320)
+  displayName           String?                  @db.VarChar(160)
+  status                UserStatus               @default(ACTIVE)
+  securityVersion       Int                      @default(1)
+  suspendedAt           DateTime?                @db.Timestamptz(6)
+  suspensionReason      String?                  @db.VarChar(1000)
+  reactivatedAt         DateTime?                @db.Timestamptz(6)
+  createdAt             DateTime                 @default(now()) @db.Timestamptz(6)
+  updatedAt             DateTime                 @updatedAt @db.Timestamptz(6)
+  roles                 UserRole[]
+  organisationMemberships OrganisationMember[]
+  farmerProfile         FarmerProfile?
+  buyerProfile          BuyerProfile?
+  subjectVerificationCases VerificationCase[]    @relation("VerificationSubjectUser")
+  submittedVerificationCases VerificationCase[]  @relation("VerificationSubmittedByUser")
+  assignedVerificationCases VerificationCase[]   @relation("VerificationAssignedOfficer")
+  verificationAuditEvents VerificationAuditEvent[] @relation("VerificationAuditActor")
+  verificationReviews   VerificationReview[]     @relation("VerificationReviewer")
+  auditLogs             AuditLog[]               @relation("AuditActor")
+  consentRecords        ConsentRecord[]
+  mediaAssets           MediaAsset[]             @relation("MediaOwner")
+  notifications         Notification[]
+  authSessions          AuthSession[]
+  otpChallenges         OtpChallenge[]
+  createdInvitations    OrganisationInvitation[] @relation("InvitationCreator")
+  acceptedInvitations   OrganisationInvitation[] @relation("InvitationAcceptor")
+}
+
+model Role {
+  id          String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  code        String       @unique @db.VarChar(64)
+  description String       @db.VarChar(255)
+  createdAt   DateTime     @default(now()) @db.Timestamptz(6)
+  users       UserRole[]
+  permissions RolePermission[]
+}
+
+model Permission {
+  id          String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  code        String           @unique @db.VarChar(128)
+  description String           @db.VarChar(255)
+  createdAt   DateTime         @default(now()) @db.Timestamptz(6)
+  roles       RolePermission[]
+}
+
+model UserRole {
+  userId      String   @db.Uuid
+  roleId      String   @db.Uuid
+  assignedAt  DateTime @default(now()) @db.Timestamptz(6)
+  user        User     @relation(fields: [userId], references: [id], onDelete: Restrict)
+  role        Role     @relation(fields: [roleId], references: [id], onDelete: Restrict)
+
+  @@id([userId, roleId])
+}
+
+model RolePermission {
+  roleId       String     @db.Uuid
+  permissionId String     @db.Uuid
+  role         Role       @relation(fields: [roleId], references: [id], onDelete: Restrict)
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Restrict)
+
+  @@id([roleId, permissionId])
+}
+
+model Organisation {
+  id          String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  legalName   String               @db.VarChar(255)
+  createdAt   DateTime             @default(now()) @db.Timestamptz(6)
+  updatedAt   DateTime             @updatedAt @db.Timestamptz(6)
+  memberships OrganisationMember[]
+  buyers      BuyerProfile[]
+  invitations OrganisationInvitation[]
+  profile     OrganisationProfile?
+}
+
+model OrganisationMember {
+  id             String                  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organisationId String                  @db.Uuid
+  userId         String                  @db.Uuid
+  memberRole     OrganisationMemberRole  @default(BUYER)
+  status         OrganisationMembershipStatus @default(INVITED)
+  invitedAt      DateTime                @default(now()) @db.Timestamptz(6)
+  acceptedAt     DateTime?               @db.Timestamptz(6)
+  revokedAt      DateTime?               @db.Timestamptz(6)
+  revokedByUserId String?                @db.Uuid
+  createdAt      DateTime                @default(now()) @db.Timestamptz(6)
+  updatedAt      DateTime                @updatedAt @db.Timestamptz(6)
+  organisation   Organisation             @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  user           User                     @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@unique([organisationId, userId])
+  @@index([userId, status])
+}
+
+model FarmerProfile {
+  id               String                  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId           String                  @unique @db.Uuid
+  preferredLocale  String                  @default("en") @db.VarChar(10)
+  onboardingStatus FarmerOnboardingStatus  @default(NOT_STARTED)
+  createdAt        DateTime                @default(now()) @db.Timestamptz(6)
+  updatedAt        DateTime                @updatedAt @db.Timestamptz(6)
+  user             User                    @relation(fields: [userId], references: [id], onDelete: Restrict)
+  farms            Farm[]
+  produceLots      ProduceLot[]
+  listings         Listing[]
+}
+
+model BuyerProfile {
+  id                String                  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId            String                  @unique @db.Uuid
+  organisationId    String?                 @db.Uuid
+  eligibilityStatus BuyerEligibilityStatus  @default(PENDING)
+  buyerType         BuyerType?
+  onboardingStatus  BuyerOnboardingStatus   @default(NOT_STARTED)
+  // submittedAt is NULL when onboardingStatus is NOT_STARTED or DRAFT.
+  // It is populated (by the service layer, within a transaction) when the
+  // profile transitions to SUBMITTED. Resubmission must explicitly update
+  // this field. A CHECK constraint in the database enforces that SUBMITTED
+  // records always carry a non-NULL submittedAt.
+  submittedAt       DateTime?               @db.Timestamptz(6)
+  preferredLocale   String                  @default("en") @db.VarChar(10)
+  contactName       String?                 @db.VarChar(160)
+  contactEmail      String?                 @db.VarChar(320)
+  operatingState    String?                 @db.VarChar(128)
+  operatingDistrict String?                 @db.VarChar(128)
+  createdAt         DateTime                @default(now()) @db.Timestamptz(6)
+  updatedAt         DateTime                @updatedAt @db.Timestamptz(6)
+  user              User                    @relation(fields: [userId], references: [id], onDelete: Restrict)
+  organisation      Organisation?           @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  verificationCases VerificationCase[]
+
+  @@index([organisationId, eligibilityStatus])
+  @@index([onboardingStatus, createdAt])
+}
+
+model OrganisationProfile {
+  id                 String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organisationId     String                @unique @db.Uuid
+  tradeName          String?               @db.VarChar(255)
+  organisationType   String?               @db.VarChar(128)
+  contactEmail       String?               @db.VarChar(320)
+  contactPhone       String?               @db.VarChar(32)
+  businessAddress    String?               @db.VarChar(1000)
+  registeredAddress  String?               @db.VarChar(1000)
+  operatingState     String?               @db.VarChar(128)
+  operatingDistrict  String?               @db.VarChar(128)
+  onboardingStatus   BuyerOnboardingStatus @default(NOT_STARTED)
+  // submittedAt is NULL when onboardingStatus is NOT_STARTED or DRAFT.
+  // It is populated (by the service layer, within a transaction) when the
+  // organisation profile transitions to SUBMITTED. Resubmission must
+  // explicitly update this field. A CHECK constraint in the database
+  // enforces that SUBMITTED records always carry a non-NULL submittedAt.
+  submittedAt        DateTime?             @db.Timestamptz(6)
+  createdAt          DateTime              @default(now()) @db.Timestamptz(6)
+  updatedAt          DateTime              @updatedAt @db.Timestamptz(6)
+  organisation       Organisation          @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  verificationCases  VerificationCase[]
+
+  @@index([onboardingStatus, createdAt])
+}
+
+model Farm {
+  id              String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  farmerProfileId String                @db.Uuid
+  name            String                @db.VarChar(160)
+  createdAt       DateTime              @default(now()) @db.Timestamptz(6)
+  updatedAt       DateTime              @updatedAt @db.Timestamptz(6)
+  farmer          FarmerProfile         @relation(fields: [farmerProfileId], references: [id], onDelete: Restrict)
+  address         FarmAddress?
+  produceLots     ProduceLot[]
+  verificationCases VerificationCase[]
+  mediaAssets     MediaAsset[]
+}
+
+model FarmAddress {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  farmId      String   @unique @db.Uuid
+  line1       String   @db.VarChar(255)
+  line2       String?  @db.VarChar(255)
+  district    String   @db.VarChar(128)
+  state       String   @db.VarChar(128)
+  postalCode  String   @db.VarChar(20)
+  latitude    Decimal? @db.Decimal(10, 7)
+  longitude   Decimal? @db.Decimal(10, 7)
+  createdAt   DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt   DateTime @updatedAt @db.Timestamptz(6)
+  farm        Farm     @relation(fields: [farmId], references: [id], onDelete: Restrict)
+}
+
+model ProduceLot {
+  id              String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  farmId          String        @db.Uuid
+  farmerProfileId String        @db.Uuid
+  cropName        String        @db.VarChar(160)
+  variety         String?       @db.VarChar(160)
+  quantity        Decimal       @db.Decimal(19, 4)
+  unit            String        @db.VarChar(32)
+  harvestDate     DateTime?     @db.Date
+  createdAt       DateTime      @default(now()) @db.Timestamptz(6)
+  updatedAt       DateTime      @updatedAt @db.Timestamptz(6)
+  farm            Farm          @relation(fields: [farmId], references: [id], onDelete: Restrict)
+  farmer          FarmerProfile @relation(fields: [farmerProfileId], references: [id], onDelete: Restrict)
+  listings        Listing[]
+  verificationCases VerificationCase[]
+  mediaAssets     MediaAsset[]
+
+  @@index([farmerProfileId, createdAt])
+  @@index([farmId, createdAt])
+}
+
+model Listing {
+  id                String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  produceLotId      String        @unique @db.Uuid
+  farmerProfileId   String        @db.Uuid
+  status            ListingStatus @default(DRAFT)
+  fixedPriceEnabled Boolean       @default(false)
+  fixedPriceAmount  Decimal?      @db.Decimal(19, 4)
+  currencyCode      String        @default("INR") @db.Char(3)
+  version           Int           @default(1)
+  createdAt         DateTime      @default(now()) @db.Timestamptz(6)
+  updatedAt         DateTime      @updatedAt @db.Timestamptz(6)
+  produceLot        ProduceLot    @relation(fields: [produceLotId], references: [id], onDelete: Restrict)
+  farmer            FarmerProfile @relation(fields: [farmerProfileId], references: [id], onDelete: Restrict)
+  reserveTerms      ListingReserveTerms?
+
+  @@index([status, createdAt])
+  @@index([farmerProfileId, status])
+}
+
+model ListingReserveTerms {
+  id                     String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  listingId              String   @unique @db.Uuid
+  encryptedReserveAmount String   @db.Text
+  currencyCode           String   @default("INR") @db.Char(3)
+  accessVersion          Int      @default(1)
+  createdAt              DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt              DateTime @updatedAt @db.Timestamptz(6)
+  listing                Listing  @relation(fields: [listingId], references: [id], onDelete: Restrict)
+}
+
+model VerificationCase {
+  id                    String                       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  type                  VerificationType             @default(BUYER_ELIGIBILITY)
+  subjectType           VerificationSubjectType?
+  status                VerificationStatus           @default(PENDING)
+  submissionStatus      VerificationSubmissionStatus @default(PENDING)
+  subjectUserId         String?                      @db.Uuid
+  buyerProfileId        String?                      @db.Uuid
+  organisationProfileId String?                      @db.Uuid
+  submittedByUserId     String?                      @db.Uuid
+  assignedOfficerId     String?                      @db.Uuid
+  applicantName         String?                      @db.VarChar(200)
+  location              String?                      @db.VarChar(200)
+  gstNumber             String?                      @db.VarChar(64)
+  mandiLicense          String?                      @db.VarChar(128)
+  officerNotes          String?                      @db.VarChar(2000)
+  reviewNotes           String?                      @db.VarChar(2000)
+  decisionReason        String?                      @db.VarChar(1000)
+  submittedAt           DateTime                     @default(now()) @db.Timestamptz(6)
+  reviewedAt            DateTime?                    @db.Timestamptz(6)
+  farmId                String?                      @db.Uuid
+  produceLotId          String?                      @db.Uuid
+  expiresAt             DateTime?                    @db.Timestamptz(6)
+  createdAt             DateTime                     @default(now()) @db.Timestamptz(6)
+  updatedAt             DateTime                     @updatedAt @db.Timestamptz(6)
+  subjectUser           User?                        @relation("VerificationSubjectUser", fields: [subjectUserId], references: [id], onDelete: Restrict)
+  submittedByUser       User?                        @relation("VerificationSubmittedByUser", fields: [submittedByUserId], references: [id], onDelete: Cascade)
+  assignedOfficer       User?                        @relation("VerificationAssignedOfficer", fields: [assignedOfficerId], references: [id], onDelete: SetNull)
+  buyerProfile          BuyerProfile?                @relation(fields: [buyerProfileId], references: [id], onDelete: Cascade)
+  organisationProfile   OrganisationProfile?         @relation(fields: [organisationProfileId], references: [id], onDelete: Cascade)
+  farm                  Farm?                        @relation(fields: [farmId], references: [id], onDelete: Restrict)
+  produceLot            ProduceLot?                  @relation(fields: [produceLotId], references: [id], onDelete: Restrict)
+  checks                VerificationCheck[]
+  reviews               VerificationReview[]
+  mediaAssets           MediaAsset[]
+  documents             VerificationDocument[]
+  auditEvents           VerificationAuditEvent[]
+
+  @@index([type, status])
+  @@index([subjectType, status])
+  @@index([buyerProfileId])
+  @@index([organisationProfileId])
+  @@index([subjectUserId, type])
+  @@index([farmId, type])
+  @@index([produceLotId, type])
+}
+
+model VerificationDocument {
+  id                 String                       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  verificationCaseId String                       @db.Uuid
+  documentType       VerificationDocumentType
+  documentNumber     String                       @db.VarChar(128)
+  fileName           String                       @db.VarChar(255)
+  fileUrl            String                       @db.VarChar(1024)
+  status             VerificationSubmissionStatus @default(PENDING)
+  createdAt          DateTime                     @default(now()) @db.Timestamptz(6)
+  verificationCase   VerificationCase             @relation(fields: [verificationCaseId], references: [id], onDelete: Cascade)
+
+  @@index([verificationCaseId, createdAt])
+}
+
+model VerificationAuditEvent {
+  id                 String                  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  verificationCaseId String                  @db.Uuid
+  actorUserId        String?                 @db.Uuid
+  action             VerificationAuditAction
+  notes              String?                 @db.VarChar(2000)
+  createdAt          DateTime                @default(now()) @db.Timestamptz(6)
+  verificationCase   VerificationCase        @relation(fields: [verificationCaseId], references: [id], onDelete: Cascade)
+  actorUser          User?                   @relation("VerificationAuditActor", fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([verificationCaseId, createdAt])
+}
+
+model VerificationCheck {
+  id                 String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  verificationCaseId String           @db.Uuid
+  provider           String?          @db.VarChar(80)
+  externalReference  String?          @db.VarChar(255)
+  status             VerificationStatus @default(PENDING)
+  evidenceSummary    String?          @db.VarChar(500)
+  createdAt          DateTime         @default(now()) @db.Timestamptz(6)
+  updatedAt          DateTime         @updatedAt @db.Timestamptz(6)
+  verificationCase   VerificationCase @relation(fields: [verificationCaseId], references: [id], onDelete: Restrict)
+
+  @@unique([provider, externalReference])
+}
+
+model VerificationReview {
+  id                 String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  verificationCaseId String           @db.Uuid
+  reviewerUserId     String           @db.Uuid
+  decision           VerificationStatus
+  reasonCode         String           @db.VarChar(80)
+  notes              String?          @db.VarChar(2000)
+  createdAt          DateTime         @default(now()) @db.Timestamptz(6)
+  verificationCase   VerificationCase @relation(fields: [verificationCaseId], references: [id], onDelete: Restrict)
+  reviewer           User             @relation("VerificationReviewer", fields: [reviewerUserId], references: [id], onDelete: Restrict)
+
+  @@index([verificationCaseId, createdAt])
+}
+
+model MediaAsset {
+  id                 String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  ownerUserId        String?          @db.Uuid
+  farmId             String?          @db.Uuid
+  produceLotId       String?          @db.Uuid
+  verificationCaseId String?          @db.Uuid
+  storageKey         String           @unique @db.VarChar(1024)
+  checksumSha256     String           @db.Char(64)
+  mimeType           String           @db.VarChar(128)
+  accessLevel        MediaAccessLevel @default(PRIVATE)
+  createdAt          DateTime         @default(now()) @db.Timestamptz(6)
+  ownerUser          User?            @relation("MediaOwner", fields: [ownerUserId], references: [id], onDelete: Restrict)
+  farm               Farm?            @relation(fields: [farmId], references: [id], onDelete: Restrict)
+  produceLot         ProduceLot?      @relation(fields: [produceLotId], references: [id], onDelete: Restrict)
+  verificationCase   VerificationCase? @relation(fields: [verificationCaseId], references: [id], onDelete: Restrict)
+
+  @@index([farmId, accessLevel])
+  @@index([produceLotId, accessLevel])
+}
+
+model ConsentRecord {
+  id              String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId          String        @db.Uuid
+  purpose         String        @db.VarChar(128)
+  policyVersion   String        @db.VarChar(64)
+  locale          String        @db.VarChar(10)
+  status          ConsentStatus
+  source          String        @db.VarChar(64)
+  recordedAt      DateTime      @default(now()) @db.Timestamptz(6)
+  withdrawnAt     DateTime?     @db.Timestamptz(6)
+  user            User          @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([userId, purpose, recordedAt])
+}
+
+model Notification {
+  id           String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId       String             @db.Uuid
+  channel      NotificationChannel
+  locale       String             @db.VarChar(10)
+  templateCode String             @db.VarChar(128)
+  status       NotificationStatus @default(PENDING)
+  createdAt    DateTime           @default(now()) @db.Timestamptz(6)
+  sentAt       DateTime?          @db.Timestamptz(6)
+  user         User               @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([userId, status, createdAt])
+}
+
+model AuditLog {
+  id            String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  actorUserId   String?       @db.Uuid
+  category      AuditCategory
+  action        String        @db.VarChar(128)
+  targetType    String        @db.VarChar(128)
+  targetId      String?       @db.Uuid
+  requestId     String?       @db.Uuid
+  reason        String?       @db.VarChar(1000)
+  outcome       String        @db.VarChar(64)
+  beforeState   Json?
+  afterState    Json?
+  createdAt     DateTime      @default(now()) @db.Timestamptz(6)
+  actor         User?         @relation("AuditActor", fields: [actorUserId], references: [id], onDelete: Restrict)
+
+  @@index([targetType, targetId, createdAt])
+  @@index([actorUserId, createdAt])
+  @@index([category, createdAt])
+}
+
+model PlatformSetting {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  key         String   @unique @db.VarChar(128)
+  value       Json
+  version     Int      @default(1)
+  createdAt   DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt   DateTime @updatedAt @db.Timestamptz(6)
+}
+
+model IdempotencyKey {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  scope          String   @db.VarChar(128)
+  key            String   @db.VarChar(255)
+  requestHash    String   @db.Char(64)
+  responseStatus Int?
+  responseBody   Json?
+  expiresAt      DateTime @db.Timestamptz(6)
+  createdAt      DateTime @default(now()) @db.Timestamptz(6)
+
+  @@unique([scope, key])
+  @@index([expiresAt])
+}
+
+model OtpChallenge {
+  id                String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId            String?            @db.Uuid
+  phoneNumberHash   String             @db.Char(64)
+  phoneLast4        String             @db.Char(4)
+  purpose           OtpPurpose
+  deliveryChannel   OtpDeliveryChannel @default(SMS)
+  otpHash           String             @db.VarChar(255)
+  status            OtpChallengeStatus @default(PENDING)
+  attempts          Int                @default(0)
+  maxAttempts       Int                @default(5)
+  expiresAt         DateTime           @db.Timestamptz(6)
+  verifiedAt        DateTime?          @db.Timestamptz(6)
+  createdAt         DateTime           @default(now()) @db.Timestamptz(6)
+  user              User?              @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([phoneNumberHash, purpose, createdAt])
+  @@index([expiresAt])
+}
+
+model AuthRateLimit {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  scope       String   @db.VarChar(64)
+  subjectHash String   @db.Char(64)
+  windowStart DateTime @db.Timestamptz(6)
+  count       Int      @default(0)
+  blockedUntil DateTime? @db.Timestamptz(6)
+  createdAt   DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt   DateTime @updatedAt @db.Timestamptz(6)
+
+  @@unique([scope, subjectHash, windowStart])
+  @@index([scope, subjectHash, blockedUntil])
+}
+
+model AuthSession {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId          String   @db.Uuid
+  familyId        String   @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  deviceName      String?  @db.VarChar(160)
+  userAgentHash   String?  @db.Char(64)
+  ipHash          String?  @db.Char(64)
+  createdAt       DateTime @default(now()) @db.Timestamptz(6)
+  lastUsedAt      DateTime @default(now()) @db.Timestamptz(6)
+  expiresAt       DateTime @db.Timestamptz(6)
+  revokedAt       DateTime? @db.Timestamptz(6)
+  revocationReason AuthSessionRevocationReason?
+  user            User     @relation(fields: [userId], references: [id], onDelete: Restrict)
+  refreshTokens   RefreshTokenRecord[]
+
+  @@index([userId, revokedAt, expiresAt])
+  @@index([familyId])
+}
+
+model RefreshTokenRecord {
+  id               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  sessionId        String   @db.Uuid
+  tokenHash        String   @db.VarChar(255)
+  issuedAt         DateTime @default(now()) @db.Timestamptz(6)
+  expiresAt        DateTime @db.Timestamptz(6)
+  consumedAt       DateTime? @db.Timestamptz(6)
+  revokedAt        DateTime? @db.Timestamptz(6)
+  replacementTokenId String? @db.Uuid
+  session          AuthSession @relation(fields: [sessionId], references: [id], onDelete: Restrict)
+
+  @@index([sessionId, expiresAt])
+}
+
+model OrganisationInvitation {
+  id                  String                       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  organisationId      String                       @db.Uuid
+  createdByUserId     String                       @db.Uuid
+  acceptedByUserId    String?                      @db.Uuid
+  recipientPhoneHash  String                       @db.Char(64)
+  recipientPhoneLast4 String                       @db.Char(4)
+  tokenHash           String                       @db.VarChar(255)
+  status              OrganisationInvitationStatus @default(PENDING)
+  expiresAt           DateTime                     @db.Timestamptz(6)
+  acceptedAt          DateTime?                    @db.Timestamptz(6)
+  revokedAt           DateTime?                    @db.Timestamptz(6)
+  revokedByUserId     String?                      @db.Uuid
+  createdAt           DateTime                     @default(now()) @db.Timestamptz(6)
+  organisation        Organisation                 @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  createdBy           User                         @relation("InvitationCreator", fields: [createdByUserId], references: [id], onDelete: Restrict)
+  acceptedBy          User?                        @relation("InvitationAcceptor", fields: [acceptedByUserId], references: [id], onDelete: Restrict)
+
+  @@index([organisationId, status, expiresAt])
+  @@index([recipientPhoneHash, status])
+  @@index([expiresAt])
+}
+
+model WhatsAppConversation {
+  id              String                    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  phoneNumber     String                    @unique @db.VarChar(32)
+  farmerName      String                    @db.VarChar(160)
+  preferredLocale String                    @default("en") @db.VarChar(10)
+  state           WhatsAppConversationState @default(IDLE)
+  draftCrop       String?                   @db.VarChar(160)
+  draftQtyKg      Int?
+  createdAt       DateTime                  @default(now()) @db.Timestamptz(6)
+  updatedAt       DateTime                  @updatedAt @db.Timestamptz(6)
+  messages        WhatsAppMessage[]
+}
+
+model WhatsAppMessage {
+  id             String                   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  conversationId String                   @db.Uuid
+  direction      WhatsAppMessageDirection
+  text           String                   @db.VarChar(4000)
+  buttonsJson    String?                  @db.VarChar(2000)
+  createdAt      DateTime                 @default(now()) @db.Timestamptz(6)
+  conversation   WhatsAppConversation     @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId, createdAt])
+}
+
+model DemoProduceListing {
+  id                String                   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  farmerPhone       String                   @db.VarChar(32)
+  farmerName        String                   @db.VarChar(160)
+  cropName          String                   @db.VarChar(160)
+  quantityKg        Int
+  reservePricePerKg Int
+  location          String                   @db.VarChar(200)
+  status            DemoProduceListingStatus @default(OPEN_FOR_BIDS)
+  highestBidPerKg   Int?
+  highestBidderName String?                  @db.VarChar(200)
+  createdAt         DateTime                 @default(now()) @db.Timestamptz(6)
+  updatedAt         DateTime                 @updatedAt @db.Timestamptz(6)
+
+  @@index([status, createdAt])
+}

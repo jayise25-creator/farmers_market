@@ -1,0 +1,46 @@
+{
+  "name": "@farmer-marketplace/api",
+  "version": "0.1.0",
+  "private": true,
+  "engines": {
+    "node": ">=24.11.0 <25"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node dist/main.js",
+    "start:dev": "ts-node --transpile-only src/main.ts",
+    "lint": "tsc --noEmit -p tsconfig.json",
+    "test": "jest --config jest.config.cjs --runInBand",
+    "test:integration": "jest --config jest.integration.config.cjs --runInBand",
+    "test:db": "npm run db:migrate && npm run test:integration",
+    "db:generate": "prisma generate --schema ../../prisma/schema.prisma",
+    "db:migrate": "prisma migrate dev --schema ../../prisma/schema.prisma",
+    "db:deploy": "prisma migrate deploy --schema ../../prisma/schema.prisma",
+    "db:seed": "prisma db seed --schema ../../prisma/schema.prisma"
+  },
+  "dependencies": {
+    "@nestjs/common": "11.2.10",
+    "@nestjs/core": "11.2.10",
+    "@nestjs/platform-express": "11.2.10",
+    "@prisma/adapter-pg": "7.10.1",
+    "@prisma/client": "7.10.1",
+    "class-transformer": "0.5.1",
+    "class-validator": "0.14.2",
+    "dotenv": "16.6.1",
+    "argon2": "0.44.0",
+    "pg": "8.16.3",
+    "reflect-metadata": "0.2.2",
+    "rxjs": "7.8.2"
+  },
+  "devDependencies": {
+    "@nestjs/testing": "11.2.10",
+    "@types/jest": "30.0.0",
+    "@types/node": "24.10.0",
+    "@types/pg": "8.10.2",
+    "jest": "30.2.0",
+    "prisma": "7.10.1",
+    "ts-jest": "29.4.5",
+    "ts-node": "10.9.2",
+    "typescript": "5.9.3"
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "name": "farmer-marketplace",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "npm@11.20.0",
+  "engines": {
+    "node": ">=24.11.0 <25",
+    "npm": ">=11"
+  },
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "npm run build --workspace=@farmer-marketplace/api",
+    "build:all": "npx prisma generate && npm run build --workspace=@farmer-marketplace/api && npm run build --workspace=@farmer-marketplace/web",
+    "start:prod": "node scripts/start-prod-all.mjs",
+    "dev:api": "npm run start:dev --workspace=@farmer-marketplace/api",
+    "dev:web": "npm run dev --workspace=@farmer-marketplace/web",
+    "test": "npm run test --workspace=@farmer-marketplace/api",
+    "test:integration": "npm run test:integration --workspace=@farmer-marketplace/api",
+    "test:db": "npm run test:db --workspace=@farmer-marketplace/api",
+    "lint": "npm run lint --workspace=@farmer-marketplace/api",
+    "db:generate": "npm run db:generate --workspace=@farmer-marketplace/api",
+    "db:migrate": "npm run db:migrate --workspace=@farmer-marketplace/api",
+    "db:seed": "npm run db:seed --workspace=@farmer-marketplace/api",
+    "db:deploy": "npm run db:deploy --workspace=@farmer-marketplace/api"
+  }
+}
