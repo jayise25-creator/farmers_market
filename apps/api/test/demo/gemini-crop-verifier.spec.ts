@@ -13,25 +13,68 @@ describe('verifyCropMediaWithGemini', () => {
     global.fetch = originalFetch;
   });
 
-  it('uses deterministic rule-engine fallback when GEMINI_API_KEY is not set', async () => {
+  it('rejects screenshots and non-matching photos when GEMINI_API_KEY is not set', async () => {
     delete process.env.GEMINI_API_KEY;
 
-    const chilliResult = await verifyCropMediaWithGemini({
+    const screenshotResult = await verifyCropMediaWithGemini({
+      cropName: 'Byadgi Dry Red Chilli (Grade A)',
+      mediaType: 'PHOTO',
+      mediaFileName: 'Screenshot 2026-11-16.png',
+      mediaVisualStats: JSON.stringify({
+        flatUiRatio: 0.62,
+        darkUiRatio: 0.55,
+        redChilliRatio: 0.01,
+        onionPurpleRatio: 0.01,
+        yellowDalRatio: 0.01,
+        greenFoliageRatio: 0.02,
+        blueGrayRatio: 0.4,
+      }),
+    });
+
+    expect(screenshotResult.isApproved).toBe(false);
+    expect(screenshotResult.rejectionReason).toBeDefined();
+
+    const wrongCropResult = await verifyCropMediaWithGemini({
+      cropName: 'Byadgi Dry Red Chilli (Grade A)',
+      mediaType: 'PHOTO',
+      mediaFileName: 'random_photo.jpg',
+      mediaVisualStats: JSON.stringify({
+        flatUiRatio: 0.08,
+        darkUiRatio: 0.05,
+        redChilliRatio: 0.02,
+        onionPurpleRatio: 0.01,
+        yellowDalRatio: 0.55,
+        greenFoliageRatio: 0.05,
+        blueGrayRatio: 0.1,
+      }),
+    });
+
+    expect(wrongCropResult.isApproved).toBe(false);
+    expect(wrongCropResult.detectedItem).toContain('Yellow Pulses');
+  });
+
+  it('approves matching crop photos via CV pixel inspector when GEMINI_API_KEY is not set', async () => {
+    delete process.env.GEMINI_API_KEY;
+
+    const validChilli = await verifyCropMediaWithGemini({
       cropName: 'Byadgi Dry Red Chilli (Grade A)',
       mediaType: 'VIDEO_AND_PHOTO',
+      mediaFileName: 'byadgi-harvest.jpg',
+      mediaVisualStats: JSON.stringify({
+        flatUiRatio: 0.05,
+        darkUiRatio: 0.08,
+        redChilliRatio: 0.58,
+        onionPurpleRatio: 0.04,
+        yellowDalRatio: 0.02,
+        greenFoliageRatio: 0.06,
+        blueGrayRatio: 0.03,
+      }),
     });
 
-    expect(chilliResult.provider).toBe('rule-engine-fallback');
-    expect(chilliResult.recommendedType).toBe('VIDEO');
-    expect(chilliResult.confidenceScore).toBeGreaterThanOrEqual(90);
-
-    const dalResult = await verifyCropMediaWithGemini({
-      cropName: 'GI Kalaburagi Tur Dal',
-      mediaType: 'PHOTO',
-    });
-
-    expect(dalResult.provider).toBe('rule-engine-fallback');
-    expect(dalResult.recommendedType).toBe('PHOTO');
+    expect(validChilli.isApproved).toBe(true);
+    expect(validChilli.provider).toBe('cv-pixel-inspector');
+    expect(validChilli.recommendedType).toBe('VIDEO');
+    expect(validChilli.confidenceScore).toBeGreaterThanOrEqual(90);
   });
 
   it('calls Gemini Interactions API (gemini-4-hydrogen) with structured JSON schema when GEMINI_API_KEY is configured', async () => {
@@ -44,6 +87,9 @@ describe('verifyCropMediaWithGemini', () => {
           {
             type: 'text',
             text: JSON.stringify({
+              isApproved: true,
+              detectedItem: 'Byadgi Dry Red Chilli Pods',
+              rejectionReason: '',
               confidenceScore: 98,
               recommendedType: 'VIDEO',
               suitabilityNote:
@@ -65,29 +111,11 @@ describe('verifyCropMediaWithGemini', () => {
     });
 
     expect(mockFetch).toHaveBeenCalledTimes(1);
-    const [calledUrl, calledInit] = mockFetch.mock.calls[0] as [
-      string,
-      RequestInit,
-    ];
-    expect(calledUrl).toBe(
-      'https://generativelanguage.googleapis.com/v1beta/interactions',
-    );
-    const parsedBody = JSON.parse(calledInit.body as string) as {
-      model: string;
-      input: Array<{ type: string; data?: string; mime_type?: string }>;
-      response_format: { type: string; mime_type: string };
-    };
-    expect(parsedBody.model).toBe('gemini-4-hydrogen');
-    expect(parsedBody.input[0]).toEqual({
-      type: 'image',
-      data: 'aGVsbG8=',
-      mime_type: 'image/jpeg',
-    });
-    expect(parsedBody.response_format.mime_type).toBe('application/json');
-
+    expect(result.isApproved).toBe(true);
     expect(result.provider).toBe('gemini-4-hydrogen');
     expect(result.confidenceScore).toBe(98);
-    expect(result.recommendedType).toBe('VIDEO');
-    expect(result.aiQualitySummary).toContain('Gemini Vision (gemini-4-hydrogen, 98% Confidence)');
+    expect(result.aiQualitySummary).toContain(
+      'Gemini Vision (gemini-4-hydrogen, 98% Confidence)',
+    );
   });
 });

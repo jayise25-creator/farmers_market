@@ -229,6 +229,71 @@ export function buildMissingMediaUploadReply(
   }
 }
 
+export function buildAiRejectedMediaReply(
+  locale: DemoWhatsAppLocale,
+  params: {
+    cropName: string;
+    detectedItem: string;
+    rejectionReason: string;
+  },
+): { text: string; buttons: WhatsAppActionButton[] } {
+  const guidance = getMediaSuitabilityGuidance(params.cropName);
+  switch (locale) {
+    case 'hi':
+      return {
+        text:
+          `🚫 *चेक 1 फेल — AI ने यह फोटो/वीडियो अस्वीकार कर दिया!*\n\n` +
+          `• आपकी चुनी हुई फसल: *${params.cropName}*\n` +
+          `• फोटो में क्या दिखा: *${params.detectedItem}*\n` +
+          `• कारण: ${params.rejectionReason}\n\n` +
+          `👇 *कृपया "${params.cropName}" का असली फोटो या वीडियो अपलोड करें:*`,
+        buttons: [
+          {
+            label: `📷 ${params.cropName} का असली फोटो/वीडियो चुनें`,
+            action: 'UPLOAD_MEDIA:VIDEO_AND_PHOTO',
+          },
+          { label: '📸 दूसरा फोटो चुनें', action: 'UPLOAD_MEDIA:PHOTO' },
+        ],
+      };
+    case 'kn':
+      return {
+        text:
+          `🚫 *ಚೆಕ್ 1 ವಿಫಲವಾಗಿದೆ — AI ಈ ಫೋಟೋವನ್ನು ತಿರಸ್ಕರಿಸಿದೆ!*\n\n` +
+          `• ಆಯ್ಕೆ ಮಾಡಿದ ಬೆಳೆ: *${params.cropName}*\n` +
+          `• ಫೋಟೋದಲ್ಲಿ ಕಂಡಿದ್ದು: *${params.detectedItem}*\n` +
+          `• ಕಾರಣ: ${params.rejectionReason}\n\n` +
+          `👇 *ದಯವಿಟ್ಟು "${params.cropName}" ಬೆಳೆಯ ನಿಜವಾದ ಫೋಟೋ/ವಿಡಿಯೋ ಸೇರಿಸಿ:*`,
+        buttons: [
+          {
+            label: `📷 ${params.cropName} ನಿಜವಾದ ಫೋಟೋ/ವಿಡಿಯೋ ಆಯ್ಕೆಮಾಡಿ`,
+            action: 'UPLOAD_MEDIA:VIDEO_AND_PHOTO',
+          },
+          { label: '📸 ಬೇರೆ ಫೋಟೋ ಆಯ್ಕೆಮಾಡಿ', action: 'UPLOAD_MEDIA:PHOTO' },
+        ],
+      };
+    default:
+      return {
+        text:
+          `🚫 *Check 1 Failed — AI Rejected This Photo!*\n\n` +
+          `• *Crop You Selected:* ${params.cropName}\n` +
+          `• *What AI Saw in Your Photo:* ${params.detectedItem}\n` +
+          `• *Why It Failed:* ${params.rejectionReason}\n\n` +
+          `Stage 1 AI will NOT approve random photos, screenshots, or wrong crops.\n` +
+          `👇 *Please upload a real photo or video of ${params.cropName}:*`,
+        buttons: [
+          {
+            label:
+              guidance.recommendedType === 'VIDEO'
+                ? `📷 Upload Real ${params.cropName} Video/Photo`
+                : `📷 Upload Real ${params.cropName} Photo`,
+            action: 'UPLOAD_MEDIA:VIDEO_AND_PHOTO',
+          },
+          { label: '📸 Pick Another Photo File from Device', action: 'UPLOAD_MEDIA:PHOTO' },
+        ],
+      };
+  }
+}
+
 export function buildLocaleChangedReply(locale: DemoWhatsAppLocale): {
   text: string;
   buttons: WhatsAppActionButton[];

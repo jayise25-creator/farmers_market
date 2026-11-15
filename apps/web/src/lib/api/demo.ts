@@ -119,6 +119,8 @@ export function sendWhatsAppDemoMessage(payload: {
   locale?: DemoWhatsAppLocale;
   mediaBase64?: string;
   mediaMimeType?: string;
+  mediaFileName?: string;
+  mediaVisualStats?: string;
 }): Promise<WhatsAppDemoStateResponse> {
   return apiRequest<WhatsAppDemoStateResponse>('/demo/whatsapp-send', {
     method: 'POST',

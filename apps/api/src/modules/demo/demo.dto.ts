@@ -63,6 +63,16 @@ export class DemoWhatsAppSendDto {
   @IsString()
   @MaxLength(120)
   mediaMimeType?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(260)
+  mediaFileName?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  mediaVisualStats?: string;
 }
 
 export class DemoPlaceBidDto {

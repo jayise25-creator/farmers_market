@@ -29,6 +29,7 @@ import {
   type AnonymousBidEntry,
   type DemoWhatsAppLocale,
   type WhatsAppActionButton,
+  buildAiRejectedMediaReply,
   buildAiVerifiedPendingHumanReply,
   buildAnonymousBidAndAiAdvisorReply,
   buildAskBidDurationReply,
@@ -438,6 +439,8 @@ export class DemoService {
         mediaType: resolvedMediaType,
         mediaBase64: dto.mediaBase64,
         mediaMimeType: dto.mediaMimeType,
+        mediaFileName: dto.mediaFileName,
+        mediaVisualStats: dto.mediaVisualStats,
       });
     }
 
@@ -789,6 +792,31 @@ export class DemoService {
             convo.id,
             missingReply.text,
             missingReply.buttons,
+          );
+          return;
+        }
+
+        // Strict Check 2: Stage 1 AI REJECTS if the uploaded photo/video does not match the selected crop!
+        if (precomputedAiResult && !precomputedAiResult.isApproved) {
+          await tx.whatsAppConversation.update({
+            where: { id: convo.id },
+            data: {
+              state: WhatsAppConversationState.ASK_MEDIA,
+              draftCrop: cropName,
+            },
+          });
+          const rejectedReply = buildAiRejectedMediaReply(activeLocale, {
+            cropName,
+            detectedItem: precomputedAiResult.detectedItem,
+            rejectionReason:
+              precomputedAiResult.rejectionReason ??
+              `The uploaded image does not show ${cropName}.`,
+          });
+          await this.appendOutbound(
+            tx,
+            convo.id,
+            rejectedReply.text,
+            rejectedReply.buttons,
           );
           return;
         }
