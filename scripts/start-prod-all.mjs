@@ -5,8 +5,14 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
 
+const rawDbUrl = process.env.DATABASE_URL || '';
+const normalizedDbUrl = rawDbUrl.startsWith('postgres://')
+  ? rawDbUrl.replace(/^postgres:\/\//, 'postgresql://')
+  : rawDbUrl;
+
 const env = {
   ...process.env,
+  DATABASE_URL: normalizedDbUrl,
   NODE_ENV: process.env.NODE_ENV || 'production',
   API_PORT: process.env.API_PORT || '3001',
   PORT: process.env.PORT || '3000',
@@ -35,6 +41,14 @@ if (migrate.status !== 0) {
   console.error('[start-prod-all] Prisma migrate deploy exited with code', migrate.status);
   process.exit(migrate.status ?? 1);
 }
+
+console.log('[start-prod-all] Seeding base roles and demo personas...');
+spawnSync('npx', ['prisma', 'db', 'seed'], {
+  cwd: rootDir,
+  env,
+  stdio: 'inherit',
+  shell: process.platform === 'win32',
+});
 
 console.log('[start-prod-all] Starting NestJS API on port', env.API_PORT);
 const apiProc = spawn('node', ['apps/api/dist/main.js'], {
