@@ -720,6 +720,10 @@ export async function seedSystemAndDemoData(prisma: PrismaClient): Promise<void>
           state: WhatsAppConversationState.IDLE,
           draftCrop: null,
           draftQtyKg: null,
+          draftReservePrice: null,
+          draftDurationHours: null,
+          draftMediaType: null,
+          draftMediaUrl: null,
         },
         create: {
           phoneNumber: '+91 98450 12345',
@@ -733,68 +737,184 @@ export async function seedSystemAndDemoData(prisma: PrismaClient): Promise<void>
         where: { conversationId: farmerConvo.id },
       });
 
+      await tx.demoProduceListing.deleteMany({});
+
+      const seededChilliBids = [
+        {
+          bidId: 'bid-seed-1',
+          anonymousBuyerCode: 'Verified Buyer #B-209',
+          realBuyerName: 'Sahyadri Fresh Produce Pvt Ltd (Bengaluru)',
+          buyerRating: '4.9★ Escrow-Backed',
+          deliveryMode: 'FARM_GATE_PICKUP',
+          pickupTerms: 'Farm-Gate Pickup (₹0 farmer transport cost)',
+          distanceKm: 38,
+          bidPerKg: 186,
+          transportCostPerKg: 0,
+          grossAmount: 279000,
+          commissionAmount: 4185,
+          transportDeduction: 0,
+          netFarmerPayout: 274815,
+          netEffectivePerKg: 183.21,
+          paymentSpeed: 'Instant T+0 Weighbridge Escrow',
+          isAiBestChoice: true,
+          aiRecommendationReason:
+            'AI Best Choice: Gives you ₹3,045 MORE net cash in hand (₹2,74,815 total / ₹183.21/kg net) after 1.5% platform fee and ₹0 transport/hamali cost (Buyer picks up at your farm gate).',
+          createdAt: new Date(now.getTime() - 4 * 60 * 1000).toISOString(),
+        },
+        {
+          bidId: 'bid-seed-2',
+          anonymousBuyerCode: 'Verified Buyer #B-315',
+          realBuyerName: 'Kaveri Spices & Exports (Mysuru)',
+          buyerRating: '4.7★ Escrow-Backed',
+          deliveryMode: 'HUB_DELIVERY',
+          pickupTerms: 'Mandi Hub Delivery (₹4/kg transport & hamali cost)',
+          distanceKm: 190,
+          bidPerKg: 188,
+          transportCostPerKg: 4,
+          grossAmount: 282000,
+          commissionAmount: 4230,
+          transportDeduction: 6000,
+          netFarmerPayout: 271770,
+          netEffectivePerKg: 181.18,
+          paymentSpeed: 'Instant T+0 Weighbridge Escrow',
+          isAiBestChoice: false,
+          aiRecommendationReason:
+            'Lower net take-home by ₹3,045 because Hub Delivery deducts ₹6,000 (₹4/kg × 1,500 kg) in transport & unloading costs.',
+          createdAt: new Date(now.getTime() - 2 * 60 * 1000).toISOString(),
+        },
+      ];
+
+      const chilliLot = await tx.demoProduceListing.create({
+        data: {
+          farmerPhone: '+91 98450 12345',
+          farmerName: 'Basavaraj Patil',
+          cropName: 'Byadgi Dry Red Chilli (Grade A)',
+          quantityKg: 1500,
+          reservePricePerKg: 180,
+          location: 'Haveri, Karnataka',
+          status: DemoProduceListingStatus.BID_RECEIVED,
+          biddingDurationHours: 6,
+          biddingEndsAt: new Date(now.getTime() + 5 * 60 * 60 * 1000),
+          mediaType: 'VIDEO_AND_PHOTO',
+          mediaSuitabilityNote:
+            '20-second Top-to-Bottom Crate Video + Close-Up Pod Photo recommended to prove uniform deep-red colour and zero bottom-layer moisture.',
+          mediaUrl: '/demo-media/byadgi-chilli-20s-crate-video.mp4',
+          aiVerificationStatus: 'VERIFIED',
+          aiConfidenceScore: 96,
+          aiQualitySummary:
+            'AI Vision Verified (96% Confidence): Export Grade A • Uniform Pod Length • Moisture ~10.8% • Blemish/Rot <0.6% • Continuous Video Frame Check Passed',
+          humanVerificationStatus: 'VERIFIED',
+          humanVerifierName: 'Ananya Deshmukh (Quality & KYC Inspector)',
+          humanVerifiedAt: new Date(now.getTime() - 12 * 60 * 1000),
+          farmerConfirmedListing: true,
+          anonymousBidsJson: JSON.stringify(seededChilliBids),
+          highestBidPerKg: 188,
+          highestBidderName: 'Verified Buyer #B-209 (Best Net Payout)',
+          createdAt: new Date(now.getTime() - 10 * 60 * 1000),
+        },
+      });
+
+      const onionLotPendingHuman = await tx.demoProduceListing.create({
+        data: {
+          farmerPhone: '+91 98450 12345',
+          farmerName: 'Basavaraj Patil',
+          cropName: 'Nashik Red Onion (55mm+ Export Grade)',
+          quantityKg: 2000,
+          reservePricePerKg: 32,
+          location: 'Haveri, Karnataka',
+          status: DemoProduceListingStatus.PENDING_AI_AND_HUMAN_VERIFICATION,
+          biddingDurationHours: 12,
+          biddingEndsAt: new Date(now.getTime() + 12 * 60 * 60 * 1000),
+          mediaType: 'VIDEO_AND_PHOTO',
+          mediaSuitabilityNote:
+            '20s Heap-Cut Video + Scale Weight Photo is most suitable for Onion lots to verify 55mm+ bulb size and dry outer skin.',
+          mediaUrl: '/demo-media/nashik-onion-heap-video.mp4',
+          aiVerificationStatus: 'VERIFIED',
+          aiConfidenceScore: 95,
+          aiQualitySummary:
+            'AI Vision Verified (95% Confidence): 55mm+ Export Bulb Size • Outer Skin Dryness 98% • Neck Rot 0.0% • Weight Scale Confirmed',
+          humanVerificationStatus: 'PENDING',
+          humanVerifierName: null,
+          humanVerifiedAt: null,
+          farmerConfirmedListing: false,
+          anonymousBidsJson: JSON.stringify([]),
+          highestBidPerKg: null,
+          highestBidderName: null,
+          createdAt: new Date(now.getTime() - 8 * 60 * 1000),
+        },
+      });
+
+      await tx.demoProduceListing.create({
+        data: {
+          farmerPhone: '+91 98450 67890',
+          farmerName: 'Mallikarjun Biradar',
+          cropName: 'GI-Tagged Kalaburagi Tur / Arhar Dal',
+          quantityKg: 3000,
+          reservePricePerKg: 95,
+          location: 'Kalaburagi, Karnataka',
+          status: DemoProduceListingStatus.OPEN_FOR_BIDS,
+          biddingDurationHours: 24,
+          biddingEndsAt: new Date(now.getTime() + 22 * 60 * 60 * 1000),
+          mediaType: 'PHOTO',
+          mediaSuitabilityNote:
+            'Close-Up Palm Macro Photo + 10s Pouring Clip is most suitable for pulses to verify grain uniformity and <0.5% foreign matter.',
+          mediaUrl: '/demo-media/kalaburagi-tur-dal-macro.jpg',
+          aiVerificationStatus: 'VERIFIED',
+          aiConfidenceScore: 97,
+          aiQualitySummary:
+            'AI Vision Verified (97% Confidence): Grade A GI-Standard • Grain Uniformity 98.4% • Foreign Matter 0.2% • Moisture 10.4%',
+          humanVerificationStatus: 'VERIFIED',
+          humanVerifierName: 'Ananya Deshmukh (Quality & KYC Inspector)',
+          humanVerifiedAt: new Date(now.getTime() - 18 * 60 * 1000),
+          farmerConfirmedListing: true,
+          anonymousBidsJson: JSON.stringify([]),
+          highestBidPerKg: null,
+          highestBidderName: null,
+          createdAt: new Date(now.getTime() - 6 * 60 * 1000),
+        },
+      });
+
       await tx.whatsAppMessage.createMany({
         data: [
           {
             conversationId: farmerConvo.id,
             direction: WhatsAppMessageDirection.INBOUND,
-            text: 'Namaste Krishi Saathi! I harvested fresh chilli and tur dal in Haveri.',
+            text: 'Namaste Krishi Saathi! I uploaded 20s crate videos for my Byadgi Chilli (6h bidding) and Nashik Onion (12h bidding).',
             createdAt: new Date(now.getTime() - 15 * 60 * 1000),
           },
           {
             conversationId: farmerConvo.id,
             direction: WhatsAppMessageDirection.OUTBOUND,
             text:
-              '🌾 Namaste Basavaraj Patil ji! Welcome to Krishi Saathi.\n' +
-              'Zero commission charged to farmers — you keep 100% of every accepted sale.\n\n' +
-              'Reply with any crop name (or tap "Quick-List Byadgi Chilli" below) to receive live bids from KYC-verified buyers!',
+              '🌾 *Namaste Basavaraj Patil ji! Welcome to Krishi Saathi.*\n\n' +
+              '1️⃣ *Byadgi Dry Red Chilli (1,500 kg • 6h Bidding Window)* — AI (96%) + Human Verified ✅ & Confirmed by You. *2 Anonymous Bids Received!*\n' +
+              '   • ⭐ *AI Best Choice: Verified Buyer #B-209* (@ ₹186/kg, Farm-Gate Pickup ₹0 transport) → *Net In-Hand: ₹2,74,815 (₹183.21/kg)*\n' +
+              '   • *Verified Buyer #B-315* (@ ₹188/kg, Hub Delivery -₹6,000 transport) → *Net In-Hand: ₹2,71,770 (₹181.18/kg)*\n' +
+              '   _(#B-209 gives you ₹3,045 MORE net cash in hand after all transport & fee costs!)_\n\n' +
+              '2️⃣ *Nashik Red Onion (2,000 kg • 12h Window)* — AI Vision (95%) Passed ✅ • Awaiting Human Inspector approval before we ask your confirmation to list.',
             buttonsJson: JSON.stringify([
-              { label: '⚡ List Byadgi Chilli (1500 kg)', action: 'QUICK_LIST_CHILLI' },
-              { label: '📊 Check My Active Lots', action: 'CHECK_BIDS' },
+              {
+                label: '⭐ Accept AI Best Choice: Verified Buyer #B-209 (Net ₹2,74,815)',
+                action: `ACCEPT_BID:${chilliLot.id}:Verified Buyer #B-209`,
+              },
+              {
+                label: '✅ Choose Verified Buyer #B-315 Instead (Net ₹2,71,770)',
+                action: `ACCEPT_BID:${chilliLot.id}:Verified Buyer #B-315`,
+              },
+              {
+                label: '🚪 Close Bidding Early & Sell Elsewhere (Choose No One — ₹0 Fee)',
+                action: `WITHDRAW_SELL_ELSEWHERE:${chilliLot.id}`,
+              },
+              {
+                label: '👩‍🔬 Approve Human Inspector Check for Nashik Onion Lot',
+                action: `HUMAN_VERIFY_LOT:${onionLotPendingHuman.id}`,
+              },
+              {
+                label: '🌾 Start New Guided Crop Listing (Set Timer + Photo/Video)',
+                action: 'START_GUIDED_LISTING',
+              },
             ]),
             createdAt: new Date(now.getTime() - 14 * 60 * 1000),
-          },
-        ],
-      });
-
-      await tx.demoProduceListing.deleteMany({});
-      await tx.demoProduceListing.createMany({
-        data: [
-          {
-            farmerPhone: '+91 98450 12345',
-            farmerName: 'Basavaraj Patil',
-            cropName: 'Byadgi Dry Red Chilli (Grade A)',
-            quantityKg: 1500,
-            reservePricePerKg: 180,
-            location: 'Haveri, Karnataka',
-            status: DemoProduceListingStatus.OPEN_FOR_BIDS,
-            highestBidPerKg: null,
-            highestBidderName: null,
-            createdAt: new Date(now.getTime() - 10 * 60 * 1000),
-          },
-          {
-            farmerPhone: '+91 98450 67890',
-            farmerName: 'Mallikarjun Biradar',
-            cropName: 'GI-Tagged Kalaburagi Tur / Arhar Dal',
-            quantityKg: 3000,
-            reservePricePerKg: 95,
-            location: 'Kalaburagi, Karnataka',
-            status: DemoProduceListingStatus.OPEN_FOR_BIDS,
-            highestBidPerKg: null,
-            highestBidderName: null,
-            createdAt: new Date(now.getTime() - 8 * 60 * 1000),
-          },
-          {
-            farmerPhone: '+91 98220 44112',
-            farmerName: 'Dattatray Shinde',
-            cropName: 'Export-Grade Thomson Seedless Grapes',
-            quantityKg: 2000,
-            reservePricePerKg: 68,
-            location: 'Nashik, Maharashtra',
-            status: DemoProduceListingStatus.BID_RECEIVED,
-            highestBidPerKg: 74,
-            highestBidderName: 'Punjab Agro Exports',
-            createdAt: new Date(now.getTime() - 6 * 60 * 1000),
           },
         ],
       });

@@ -3,8 +3,13 @@
 import * as React from 'react';
 import Link from 'next/link';
 import {
+  Bot,
+  Camera,
   CheckCircle2,
+  Clock,
+  EyeOff,
   IndianRupee,
+  LogOut,
   MapPin,
   MessageSquare,
   Package,
@@ -12,7 +17,9 @@ import {
   Send,
   ShieldCheck,
   Sparkles,
+  Truck,
   UserCheck,
+  Video,
 } from 'lucide-react';
 import { AppShell } from '@/components/app-shell';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
@@ -32,10 +39,12 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { ApiClientError } from '@/lib/api/client';
 import {
   getWhatsAppDemoState,
+  humanVerifyDemoProduceListing,
   placeDemoBid,
   sendWhatsAppDemoMessage,
 } from '@/lib/api/demo';
 import type {
+  AnonymousBidEntry,
   DemoProduceListing,
   DemoProduceListingStatus,
   DemoWhatsAppLocale,
@@ -48,9 +57,21 @@ interface ParsedButton {
 }
 
 const VERIFIED_BIDDERS = [
-  'Punjab Agro Exports (Ludhiana)',
-  'Sahyadri Fresh Produce Pvt Ltd (Bengaluru)',
-  'Kaveri Spices & Exports (Mysuru)',
+  {
+    name: 'Sahyadri Fresh Produce Pvt Ltd (Bengaluru)',
+    anonymousCode: 'Verified Buyer #B-209',
+    defaultDelivery: 'FARM_GATE_PICKUP' as const,
+  },
+  {
+    name: 'Punjab Agro Exports (Ludhiana)',
+    anonymousCode: 'Verified Buyer #B-104',
+    defaultDelivery: 'FARM_GATE_PICKUP' as const,
+  },
+  {
+    name: 'Kaveri Spices & Exports (Mysuru)',
+    anonymousCode: 'Verified Buyer #B-315',
+    defaultDelivery: 'HUB_DELIVERY' as const,
+  },
 ] as const;
 
 const LOCALE_OPTIONS: Array<{ code: DemoWhatsAppLocale; label: string }> = [
@@ -76,16 +97,53 @@ function parseMessageButtons(buttonsJson: string | null): ParsedButton[] {
   }
 }
 
+function parseAnonymousBids(json: string | null): AnonymousBidEntry[] {
+  if (!json) return [];
+  try {
+    const parsed: unknown = JSON.parse(json);
+    return Array.isArray(parsed) ? (parsed as AnonymousBidEntry[]) : [];
+  } catch {
+    return [];
+  }
+}
+
 function getListingStatusBadge(status: DemoProduceListingStatus) {
   switch (status) {
+    case 'PENDING_AI_AND_HUMAN_VERIFICATION':
+      return {
+        variant: 'pendingVerification' as const,
+        label: 'STEP 1: AI VERIFIED • AWAITING HUMAN INSPECTOR',
+      };
+    case 'AWAITING_FARMER_CONFIRMATION':
+      return {
+        variant: 'draft' as const,
+        label: 'STEP 2: AI + HUMAN VERIFIED • AWAITING FARMER CONFIRMATION',
+      };
     case 'FARMER_ACCEPTED':
-      return { variant: 'verified' as const, label: 'FARMER ACCEPTED — DEAL LOCKED' };
+      return {
+        variant: 'verified' as const,
+        label: 'BIDDING CLOSED — FARMER SELECTED ANONYMOUS BUYER',
+      };
+    case 'WITHDRAWN_SELL_ELSEWHERE':
+      return {
+        variant: 'rejected' as const,
+        label: 'CLOSED BY FARMER — CHOSE NO ONE (SELLING ELSEWHERE • ₹0 FEE)',
+      };
     case 'FARMER_REJECTED':
-      return { variant: 'rejected' as const, label: 'FARMER REJECTED OFFER' };
+      return {
+        variant: 'rejected' as const,
+        label: 'OFFER DECLINED BY FARMER',
+      };
     case 'BID_RECEIVED':
-      return { variant: 'pendingVerification' as const, label: 'BID SENT TO FARMER WHATSAPP' };
+      return {
+        variant: 'verified' as const,
+        label: 'LIVE AUCTION — ANONYMOUS BIDS & AI ADVICE READY',
+      };
     default:
-      return { variant: 'submitted' as const, label: 'OPEN FOR BIDS' };
+      return {
+        variant: 'submitted' as const,
+        label: 'LIVE FOR ANONYMOUS BIDS (AI + HUMAN VERIFIED)',
+      };
   }
 }
 
@@ -97,10 +155,16 @@ export default function WhatsAppAndLiveBiddingDemoPage() {
   const [marketNotice, setMarketNotice] = React.useState<string | null>(null);
 
   const [chatInput, setChatInput] = React.useState('');
-  const [selectedBidder, setSelectedBidder] = React.useState<string>(VERIFIED_BIDDERS[0]);
+  const [selectedBidder, setSelectedBidder] = React.useState<string>(
+    VERIFIED_BIDDERS[0].name,
+  );
+  const [deliveryModes, setDeliveryModes] = React.useState<
+    Record<string, 'FARM_GATE_PICKUP' | 'HUB_DELIVERY'>
+  >({});
   const [bidAmounts, setBidAmounts] = React.useState<Record<string, string>>({});
 
   const messagesEndRef = React.useRef<HTMLDivElement | null>(null);
+  const fileInputRef = React.useRef<HTMLInputElement | null>(null);
 
   const syncDefaultBids = React.useCallback((listings: DemoProduceListing[]) => {
     setBidAmounts((prev) => {
@@ -108,8 +172,8 @@ export default function WhatsAppAndLiveBiddingDemoPage() {
       for (const lot of listings) {
         if (!next[lot.id]) {
           const suggested = Math.max(
-            (lot.highestBidPerKg ?? lot.reservePricePerKg) + 10,
-            lot.reservePricePerKg + 10,
+            (lot.highestBidPerKg ?? lot.reservePricePerKg) + 4,
+            lot.reservePricePerKg + 6,
           );
           next[lot.id] = String(suggested);
         }
@@ -166,7 +230,40 @@ export default function WhatsAppAndLiveBiddingDemoPage() {
       }
     } catch (err) {
       setError(
-        err instanceof ApiClientError ? err.message : 'Unable to send WhatsApp message.',
+        err instanceof ApiClientError
+          ? err.message
+          : 'Unable to send WhatsApp message.',
+      );
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function handleHumanVerify(
+    lot: DemoProduceListing,
+    decision: 'APPROVE' | 'REJECT',
+  ) {
+    if (busyAction) return;
+    setBusyAction(`HUMAN_${lot.id}`);
+    setError(null);
+    setMarketNotice(null);
+
+    try {
+      const updated = await humanVerifyDemoProduceListing(lot.id, {
+        decision,
+      });
+      setState(updated);
+      syncDefaultBids(updated.listings);
+      setMarketNotice(
+        decision === 'APPROVE'
+          ? `Human Quality Inspector verified "${lot.cropName}"! Pre-listing confirmation card has been sent to the farmer on WhatsApp — the lot will go live only after the farmer confirms.`
+          : `Human Quality Inspector requested a clearer crop video for "${lot.cropName}".`,
+      );
+    } catch (err) {
+      setError(
+        err instanceof ApiClientError
+          ? err.message
+          : 'Unable to record human verification.',
       );
     } finally {
       setBusyAction(null);
@@ -182,6 +279,12 @@ export default function WhatsAppAndLiveBiddingDemoPage() {
       return;
     }
 
+    const activeBidderMeta =
+      VERIFIED_BIDDERS.find((b) => b.name === selectedBidder) ??
+      VERIFIED_BIDDERS[0];
+    const deliveryMode =
+      deliveryModes[lot.id] ?? activeBidderMeta.defaultDelivery;
+
     setBusyAction(`BID_${lot.id}`);
     setError(null);
     setMarketNotice(null);
@@ -191,6 +294,7 @@ export default function WhatsAppAndLiveBiddingDemoPage() {
         listingId: lot.id,
         bidderName: selectedBidder,
         bidPerKg,
+        deliveryMode,
       });
       setState({
         conversation: res.conversation,
@@ -199,11 +303,13 @@ export default function WhatsAppAndLiveBiddingDemoPage() {
       });
       syncDefaultBids(res.listings);
       setMarketNotice(
-        `Bid of ₹${bidPerKg}/kg from ${selectedBidder} pushed to farmer WhatsApp (+91 98450 12345). Farmer can now Accept or Reject directly in WhatsApp!`,
+        `Bid of ₹${bidPerKg}/kg placed! To protect farmer liberty and prevent bias, the buyer's real name is hidden and shown to the farmer only as "${activeBidderMeta.anonymousCode}" along with AI Net-Payout recommendation after all transport & fee costs.`,
       );
     } catch (err) {
       setError(
-        err instanceof ApiClientError ? err.message : 'Unable to place verified buyer bid.',
+        err instanceof ApiClientError
+          ? err.message
+          : 'Unable to place verified buyer bid.',
       );
     } finally {
       setBusyAction(null);
@@ -236,11 +342,14 @@ export default function WhatsAppAndLiveBiddingDemoPage() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight">
-              <MessageSquare className="h-6 w-6 text-[var(--primary)]" aria-hidden="true" />
-              Split-Screen Demo: WhatsApp Farmer Assistant &amp; Verified Buyer Auction
+              <MessageSquare
+                className="h-6 w-6 text-[var(--primary)]"
+                aria-hidden="true"
+              />
+              Farmer-First WhatsApp Assistant, AI + Human Crop Verification &amp; Anonymous Bidding
             </h1>
             <p className="text-sm text-[var(--muted-foreground)]">
-              Watch live end-to-end interactions: farmers list harvest on WhatsApp (zero app install needed), verified buyers bid on the marketplace, and the farmer holds 100% final sale authority.
+              Farmers set their own bidding timer, upload suitable crop video/photos verified by AI Vision + Human Inspector, confirm before listing goes live, view strictly anonymous bids with AI net-payout advice after all costs, and can close bidding early to pick one buyer or choose no one to sell elsewhere.
             </p>
           </div>
         </div>
@@ -253,18 +362,18 @@ export default function WhatsAppAndLiveBiddingDemoPage() {
 
         {loading || !state ? (
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-            <Skeleton className="h-[680px] rounded-3xl lg:col-span-5" />
-            <Skeleton className="h-[680px] rounded-xl lg:col-span-7" />
+            <Skeleton className="h-[740px] rounded-3xl lg:col-span-5" />
+            <Skeleton className="h-[740px] rounded-xl lg:col-span-7" />
           </div>
         ) : (
           <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
             {/* LEFT COLUMN: Realistic WhatsApp Mobile Phone Simulator */}
             <div className="lg:col-span-5" data-testid="whatsapp-phone-frame">
-              <div className="mx-auto flex h-[760px] max-w-md flex-col overflow-hidden rounded-[28px] border-[6px] border-zinc-800 bg-[#ECE5DD] shadow-xl">
+              <div className="mx-auto flex h-[790px] max-w-md flex-col overflow-hidden rounded-[28px] border-[6px] border-zinc-800 bg-[#ECE5DD] shadow-xl">
                 {/* WhatsApp Top Header */}
                 <div className="bg-[#075E54] px-4 py-3 text-white">
                   <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="flex min-w-0 items-center gap-2.5">
                       <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-emerald-400 text-xs font-bold text-[#075E54]">
                         KS
                       </div>
@@ -278,7 +387,7 @@ export default function WhatsAppAndLiveBiddingDemoPage() {
                       </div>
                     </div>
                     <span className="shrink-0 rounded-full bg-emerald-500/30 px-2 py-0.5 text-[10px] font-medium text-emerald-50">
-                      online
+                      AI + Human Guard
                     </span>
                   </div>
 
@@ -289,7 +398,8 @@ export default function WhatsAppAndLiveBiddingDemoPage() {
                     </span>
                     <div className="flex items-center gap-1">
                       {LOCALE_OPTIONS.map((loc) => {
-                        const isActive = state.conversation.preferredLocale === loc.code;
+                        const isActive =
+                          state.conversation.preferredLocale === loc.code;
                         return (
                           <button
                             key={loc.code}
@@ -302,7 +412,7 @@ export default function WhatsAppAndLiveBiddingDemoPage() {
                                 actionKey: `LOCALE_${loc.code}`,
                               })
                             }
-                            className={`rounded px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer disabled:opacity-50 ${
+                            className={`cursor-pointer rounded px-2 py-0.5 text-[11px] font-medium transition-colors disabled:opacity-50 ${
                               isActive
                                 ? 'bg-white text-[#075E54]'
                                 : 'text-emerald-50 hover:bg-white/15'
@@ -327,16 +437,20 @@ export default function WhatsAppAndLiveBiddingDemoPage() {
                     return (
                       <div
                         key={msg.id}
-                        className={`flex flex-col ${isInbound ? 'items-end' : 'items-start'}`}
+                        className={`flex flex-col ${
+                          isInbound ? 'items-end' : 'items-start'
+                        }`}
                       >
                         <div
-                          className={`max-w-[90%] rounded-lg px-3 py-2 text-xs leading-relaxed shadow-xs ${
+                          className={`max-w-[92%] rounded-lg px-3 py-2 text-xs leading-relaxed shadow-xs ${
                             isInbound
                               ? 'rounded-tr-none bg-[#DCF8C6] text-zinc-900'
                               : 'rounded-tl-none bg-white text-zinc-900'
                           }`}
                         >
-                          <p className="whitespace-pre-line break-words">{msg.text}</p>
+                          <p className="whitespace-pre-line break-words">
+                            {msg.text}
+                          </p>
                           <div className="mt-1 text-right text-[10px] text-zinc-500">
                             {new Date(msg.createdAt).toLocaleTimeString([], {
                               hour: '2-digit',
@@ -346,23 +460,35 @@ export default function WhatsAppAndLiveBiddingDemoPage() {
 
                           {buttons.length > 0 ? (
                             <div className="mt-2 flex flex-col gap-1.5 border-t border-zinc-200 pt-2">
-                              {buttons.map((btn) => (
-                                <button
-                                  key={`${msg.id}-${btn.action}`}
-                                  type="button"
-                                  data-testid={`wa-btn-${btn.action.split(':')[0]}`}
-                                  disabled={busyAction !== null}
-                                  onClick={() =>
-                                    void handleSendWhatsApp({
-                                      buttonAction: btn.action,
-                                      actionKey: `BTN_${btn.action}`,
-                                    })
-                                  }
-                                  className="w-full rounded-md border border-[#128C7E]/30 bg-[#E7FCEB] px-2.5 py-1.5 text-center text-xs font-semibold text-[#075E54] transition-colors hover:bg-[#d2f7da] disabled:opacity-50 cursor-pointer"
-                                >
-                                  {btn.label}
-                                </button>
-                              ))}
+                              {buttons.map((btn) => {
+                                const isStar = btn.label.startsWith('⭐');
+                                const isWithdraw =
+                                  btn.action.startsWith('WITHDRAW_SELL_ELSEWHERE') ||
+                                  btn.action.startsWith('CANCEL_PUBLISH');
+                                return (
+                                  <button
+                                    key={`${msg.id}-${btn.action}`}
+                                    type="button"
+                                    data-testid={`wa-btn-${btn.action.split(':')[0]}`}
+                                    disabled={busyAction !== null}
+                                    onClick={() =>
+                                      void handleSendWhatsApp({
+                                        buttonAction: btn.action,
+                                        actionKey: `BTN_${btn.action}`,
+                                      })
+                                    }
+                                    className={`w-full cursor-pointer rounded-md border px-2.5 py-1.5 text-left text-[11px] font-semibold transition-colors disabled:opacity-50 ${
+                                      isStar
+                                        ? 'border-amber-400 bg-amber-50 text-amber-950 hover:bg-amber-100'
+                                        : isWithdraw
+                                          ? 'border-rose-300 bg-rose-50 text-rose-900 hover:bg-rose-100'
+                                          : 'border-[#128C7E]/30 bg-[#E7FCEB] text-[#075E54] hover:bg-[#d2f7da]'
+                                    }`}
+                                  >
+                                    {btn.label}
+                                  </button>
+                                );
+                              })}
                             </div>
                           ) : null}
                         </div>
@@ -372,39 +498,58 @@ export default function WhatsAppAndLiveBiddingDemoPage() {
                   <div ref={messagesEndRef} />
                 </div>
 
-                {/* 1-Click Preset Chips */}
+                {/* 1-Click Guided Flow & Media Upload Bar */}
                 <div className="border-t border-zinc-300 bg-[#F0F2F5] px-2.5 py-2">
-                  <p className="mb-1.5 flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wide text-zinc-500">
-                    <Sparkles className="h-3 w-3 text-[#075E54]" aria-hidden="true" />
-                    1-Click Farmer Reply Presets (State: {state.conversation.state})
-                  </p>
-                  <div className="flex flex-wrap gap-1.5">
+                  <div className="mb-1.5 flex items-center justify-between">
+                    <p className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wide text-zinc-600">
+                      <Sparkles
+                        className="h-3 w-3 text-[#075E54]"
+                        aria-hidden="true"
+                      />
+                      Farmer Actions (Step: {state.conversation.state})
+                    </p>
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept="video/*,image/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        const isVideo = file.type.startsWith('video/');
+                        void handleSendWhatsApp({
+                          buttonAction: isVideo
+                            ? 'UPLOAD_MEDIA:VIDEO_AND_PHOTO'
+                            : 'UPLOAD_MEDIA:PHOTO',
+                          actionKey: 'FILE_UPLOAD',
+                        });
+                        e.target.value = '';
+                      }}
+                    />
                     <button
                       type="button"
                       disabled={busyAction !== null}
-                      onClick={() =>
-                        void handleSendWhatsApp({
-                          text: 'Namaste',
-                          actionKey: 'PRESET_NAMASTE',
-                        })
-                      }
-                      className="rounded-full border border-zinc-300 bg-white px-2.5 py-1 text-[11px] font-medium text-zinc-800 hover:bg-zinc-100 disabled:opacity-50 cursor-pointer"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="inline-flex cursor-pointer items-center gap-1 rounded bg-[#075E54] px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-[#064e46] disabled:opacity-50"
                     >
-                      🙏 Namaste / Start Listing
+                      <Camera className="h-3 w-3" aria-hidden="true" />
+                      Upload Crop Video/Photo
                     </button>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
                     <button
                       type="button"
                       data-testid="wa-preset-quick-list"
                       disabled={busyAction !== null}
                       onClick={() =>
                         void handleSendWhatsApp({
-                          buttonAction: 'QUICK_LIST_CHILLI',
-                          actionKey: 'PRESET_QUICK_LIST',
+                          buttonAction: 'START_GUIDED_LISTING',
+                          actionKey: 'PRESET_GUIDED_LIST',
                         })
                       }
-                      className="rounded-full border border-emerald-400 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-[#075E54] hover:bg-emerald-100 disabled:opacity-50 cursor-pointer"
+                      className="cursor-pointer rounded-full border border-emerald-500 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-[#075E54] hover:bg-emerald-100 disabled:opacity-50"
                     >
-                      ⚡ Quick-List Byadgi Chilli (1,500kg @ ₹180/kg)
+                      🌾 + New Crop (Set Timer → Video/Photo → AI+Human Verify → Confirm)
                     </button>
                     <button
                       type="button"
@@ -415,9 +560,9 @@ export default function WhatsAppAndLiveBiddingDemoPage() {
                           actionKey: 'PRESET_CHECK_BIDS',
                         })
                       }
-                      className="rounded-full border border-zinc-300 bg-white px-2.5 py-1 text-[11px] font-medium text-zinc-800 hover:bg-zinc-100 disabled:opacity-50 cursor-pointer"
+                      className="cursor-pointer rounded-full border border-zinc-300 bg-white px-2.5 py-1 text-[11px] font-medium text-zinc-800 hover:bg-zinc-100 disabled:opacity-50"
                     >
-                      📊 Check My Bids
+                      📊 Compare Anonymous Bids &amp; AI Advice
                     </button>
                   </div>
                 </div>
@@ -438,14 +583,16 @@ export default function WhatsAppAndLiveBiddingDemoPage() {
                   <Input
                     value={chatInput}
                     onChange={(e) => setChatInput(e.target.value)}
-                    placeholder="Type farmer reply (e.g. Turmeric, 2000, 145)..."
+                    placeholder="Type crop, qty (kg), price (₹/kg), or hours (e.g. 6)..."
                     data-testid="wa-chat-input"
                     className="h-9 flex-1 rounded-full bg-white text-xs"
                   />
                   <Button
                     type="submit"
                     size="sm"
-                    disabled={busyAction !== null || chatInput.trim().length === 0}
+                    disabled={
+                      busyAction !== null || chatInput.trim().length === 0
+                    }
                     data-testid="wa-send-button"
                     className="h-9 w-9 shrink-0 rounded-full bg-[#075E54] p-0 text-white hover:bg-[#064e46]"
                   >
@@ -456,28 +603,39 @@ export default function WhatsAppAndLiveBiddingDemoPage() {
               </div>
             </div>
 
-            {/* RIGHT COLUMN: Verified Buyer Live Marketplace */}
-            <div className="space-y-4 lg:col-span-7" data-testid="live-buyer-marketplace">
-              {/* Verified Buyer Eligibility Banner */}
+            {/* RIGHT COLUMN: AI + Human Verification, Anonymous Bidding & Farmer Liberty Controls */}
+            <div
+              className="space-y-4 lg:col-span-7"
+              data-testid="live-buyer-marketplace"
+            >
+              {/* Privacy, Verification & AI Advisor Banner */}
               <Card className="border-emerald-200 bg-emerald-50/40">
                 <CardHeader className="pb-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
-                      <ShieldCheck className="h-5 w-5 text-[var(--primary)]" aria-hidden="true" />
-                      <CardTitle className="text-base">Verified Buyer Live Marketplace</CardTitle>
+                      <ShieldCheck
+                        className="h-5 w-5 text-[var(--primary)]"
+                        aria-hidden="true"
+                      />
+                      <CardTitle className="text-base">
+                        AI + Human Crop Verification &amp; Anonymous Bidding Engine
+                      </CardTitle>
                     </div>
-                    <Badge variant="verified" data-testid="marketplace-buyer-badge">
-                      VERIFIED BUYER — ELIGIBLE TO BID
+                    <Badge
+                      variant="verified"
+                      data-testid="marketplace-buyer-badge"
+                    >
+                      BUYER NAMES MASKED TO FARMER
                     </Badge>
                   </div>
                   <CardDescription>
-                    Only KYC-approved buyers can view harvest supply and place binding bids. Farmers hold final acceptance authority with transparent 1.5% capped commission.
+                    1) Farmer sets bidding time &amp; uploads video/photos • 2) AI Vision + Human Inspector verify quality • 3) Farmer confirms before listing goes live • 4) Farmer sees anonymous bids with AI net-payout recommendation &amp; can close early to pick one buyer or no one.
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div className="space-y-1">
                     <Label htmlFor="activeVerifiedBuyer" className="text-xs">
-                      Acting As KYC-Verified Buyer
+                      Simulate Bid As KYC-Verified Buyer (Masked on Farmer Side)
                     </Label>
                     <Select
                       id="activeVerifiedBuyer"
@@ -486,8 +644,8 @@ export default function WhatsAppAndLiveBiddingDemoPage() {
                       data-testid="marketplace-bidder-select"
                     >
                       {VERIFIED_BIDDERS.map((bidder) => (
-                        <option key={bidder} value={bidder}>
-                          {bidder}
+                        <option key={bidder.name} value={bidder.name}>
+                          {bidder.name} → Farmer sees &quot;{bidder.anonymousCode}&quot;
                         </option>
                       ))}
                     </Select>
@@ -495,12 +653,21 @@ export default function WhatsAppAndLiveBiddingDemoPage() {
 
                   <div className="flex flex-col justify-center rounded-md border border-[var(--border)] bg-[var(--card)] px-3 py-2 text-xs">
                     <div className="flex items-center justify-between">
-                      <span className="text-[var(--muted-foreground)]">Platform Fee Cap</span>
-                      <span className="font-semibold text-[var(--primary)]">1.5% Max (Transparent)</span>
+                      <span className="inline-flex items-center gap-1 text-[var(--muted-foreground)]">
+                        <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
+                        Buyer Identity to Farmer
+                      </span>
+                      <span className="font-semibold text-[var(--primary)]">
+                        Anonymous (#B-104 / #B-209 / #B-315)
+                      </span>
                     </div>
                     <div className="mt-0.5 flex items-center justify-between">
-                      <span className="text-[var(--muted-foreground)]">Farmer Sale Authority</span>
-                      <span className="font-semibold text-[var(--foreground)]">100% Farmer Decision</span>
+                      <span className="text-[var(--muted-foreground)]">
+                        Early Close / Sell Elsewhere
+                      </span>
+                      <span className="font-semibold text-[var(--foreground)]">
+                        100% Farmer Liberty (₹0 Penalty)
+                      </span>
                     </div>
                   </div>
                 </CardContent>
@@ -508,94 +675,420 @@ export default function WhatsAppAndLiveBiddingDemoPage() {
 
               {marketNotice ? (
                 <Alert variant="success" data-testid="marketplace-bid-notice">
-                  <AlertTitle>Bid Sent to Farmer WhatsApp</AlertTitle>
+                  <AlertTitle>Live Update</AlertTitle>
                   <AlertDescription>{marketNotice}</AlertDescription>
                 </Alert>
               ) : null}
 
               {/* Produce Lots List */}
-              <div className="space-y-3">
+              <div className="space-y-4">
                 {state.listings.map((lot) => {
                   const statusMeta = getListingStatusBadge(lot.status);
                   const rawBid = bidAmounts[lot.id] ?? '';
                   const numericBid = Number.parseInt(rawBid, 10);
-                  const isValidBid = Number.isFinite(numericBid) && numericBid > 0;
+                  const isValidBid =
+                    Number.isFinite(numericBid) && numericBid > 0;
+                  const deliveryMode =
+                    deliveryModes[lot.id] ??
+                    VERIFIED_BIDDERS.find((b) => b.name === selectedBidder)
+                      ?.defaultDelivery ??
+                    'FARM_GATE_PICKUP';
+                  const transportPerKg =
+                    deliveryMode === 'FARM_GATE_PICKUP' ? 0 : 4;
                   const grossBid = isValidBid ? lot.quantityKg * numericBid : 0;
                   const fee = Math.round(grossBid * 0.015);
-                  const netToFarmer = grossBid - fee;
+                  const transportTotal = isValidBid
+                    ? lot.quantityKg * transportPerKg
+                    : 0;
+                  const netToFarmer = grossBid - fee - transportTotal;
+
+                  const anonymousBids = parseAnonymousBids(
+                    lot.anonymousBidsJson,
+                  );
+                  const bestBid =
+                    anonymousBids.find((b) => b.isAiBestChoice) ??
+                    anonymousBids[0];
+
+                  const isPendingHuman =
+                    lot.status === 'PENDING_AI_AND_HUMAN_VERIFICATION';
+                  const isAwaitingFarmerConfirm =
+                    lot.status === 'AWAITING_FARMER_CONFIRMATION';
                   const isAccepted = lot.status === 'FARMER_ACCEPTED';
+                  const isWithdrawn = lot.status === 'WITHDRAWN_SELL_ELSEWHERE';
+                  const isLiveForBids =
+                    lot.status === 'OPEN_FOR_BIDS' ||
+                    lot.status === 'BID_RECEIVED';
 
                   return (
                     <Card
                       key={lot.id}
                       data-testid={`listing-card-${lot.id}`}
-                      className={isAccepted ? 'border-emerald-400 bg-emerald-50/30' : ''}
+                      className={
+                        isAccepted
+                          ? 'border-emerald-400 bg-emerald-50/30'
+                          : isPendingHuman
+                            ? 'border-amber-300 bg-amber-50/20'
+                            : isAwaitingFarmerConfirm
+                              ? 'border-blue-300 bg-blue-50/20'
+                              : ''
+                      }
                     >
                       <CardHeader className="pb-3">
                         <div className="flex flex-wrap items-start justify-between gap-2">
                           <div>
-                            <CardTitle className="flex items-center gap-2 text-base">
-                              <Package className="h-4 w-4 text-[var(--primary)]" aria-hidden="true" />
+                            <CardTitle className="flex flex-wrap items-center gap-2 text-base">
+                              <Package
+                                className="h-4 w-4 text-[var(--primary)]"
+                                aria-hidden="true"
+                              />
                               {lot.cropName}
+                              <span className="inline-flex items-center gap-1 rounded-full bg-zinc-100 px-2.5 py-0.5 text-[11px] font-medium text-zinc-800">
+                                <Clock
+                                  className="h-3 w-3 text-[var(--primary)]"
+                                  aria-hidden="true"
+                                />
+                                {lot.biddingDurationHours}h Bidding Window
+                              </span>
                             </CardTitle>
                             <CardDescription className="mt-1 flex flex-wrap items-center gap-3 text-xs">
                               <span className="inline-flex items-center gap-1">
-                                <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                                <UserCheck
+                                  className="h-3.5 w-3.5"
+                                  aria-hidden="true"
+                                />
                                 {lot.farmerName} ({lot.farmerPhone})
                               </span>
                               <span className="inline-flex items-center gap-1">
-                                <MapPin className="h-3.5 w-3.5" aria-hidden="true" />
+                                <MapPin
+                                  className="h-3.5 w-3.5"
+                                  aria-hidden="true"
+                                />
                                 {lot.location}
                               </span>
                             </CardDescription>
                           </div>
-                          <Badge variant={statusMeta.variant}>{statusMeta.label}</Badge>
+                          <Badge variant={statusMeta.variant}>
+                            {statusMeta.label}
+                          </Badge>
                         </div>
                       </CardHeader>
 
                       <CardContent className="space-y-3 text-xs">
+                        {/* Media Suitability + AI & Human Verification Pipeline */}
+                        <div className="rounded-lg border border-[var(--border)] bg-[var(--card)] p-3 space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--foreground)]">
+                              <Video
+                                className="h-4 w-4 text-[var(--primary)]"
+                                aria-hidden="true"
+                              />
+                              Uploaded Media:{' '}
+                              {lot.mediaType === 'PHOTO'
+                                ? '📸 Multi-Angle Macro Photos'
+                                : '🎥 20s Crate/Heap Video + Close-Up Photo (Recommended)'}
+                            </span>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-900">
+                                <Bot className="h-3 w-3" aria-hidden="true" />
+                                AI Verified ({lot.aiConfidenceScore}%)
+                              </span>
+                              <span
+                                className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                  lot.humanVerificationStatus === 'VERIFIED'
+                                    ? 'bg-emerald-100 text-emerald-900'
+                                    : 'bg-amber-100 text-amber-900'
+                                }`}
+                              >
+                                👩‍🔬 Human Inspector:{' '}
+                                {lot.humanVerificationStatus === 'VERIFIED'
+                                  ? 'Approved'
+                                  : 'Pending Review'}
+                              </span>
+                              <span
+                                className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                  lot.farmerConfirmedListing
+                                    ? 'bg-emerald-100 text-emerald-900'
+                                    : 'bg-blue-100 text-blue-900'
+                                }`}
+                              >
+                                {lot.farmerConfirmedListing
+                                  ? '✅ Farmer Confirmed Listing'
+                                  : '⏳ Awaiting Farmer Confirmation'}
+                              </span>
+                            </div>
+                          </div>
+
+                          {lot.mediaSuitabilityNote ? (
+                            <p className="text-[11px] text-[var(--muted-foreground)]">
+                              <strong>Why this media is most suitable:</strong>{' '}
+                              {lot.mediaSuitabilityNote}
+                            </p>
+                          ) : null}
+
+                          {lot.aiQualitySummary ? (
+                            <p className="rounded bg-emerald-50/80 px-2.5 py-1.5 text-[11px] text-emerald-950">
+                              🤖 <strong>{lot.aiQualitySummary}</strong>
+                            </p>
+                          ) : null}
+
+                          {/* Stage 2 Action: Human Quality Inspector Approval */}
+                          {isPendingHuman ? (
+                            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-300 bg-amber-50 p-2.5">
+                              <div className="space-y-0.5">
+                                <p className="font-semibold text-amber-950">
+                                  👩‍🔬 Step 2 Required: Human Quality Inspector Review
+                                </p>
+                                <p className="text-[11px] text-amber-900">
+                                  AI Vision passed ({lot.aiConfidenceScore}%). Approve human inspection to send the Pre-Listing Confirmation card to the farmer on WhatsApp.
+                                </p>
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  disabled={busyAction !== null}
+                                  onClick={() =>
+                                    void handleHumanVerify(lot, 'APPROVE')
+                                  }
+                                >
+                                  ✅ Human Inspector: Verify Crop Media
+                                </Button>
+                              </div>
+                            </div>
+                          ) : null}
+
+                          {/* Stage 3 Action: Farmer Confirmation Before Listing Goes Live */}
+                          {isAwaitingFarmerConfirm ? (
+                            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-blue-300 bg-blue-50 p-2.5">
+                              <div className="space-y-0.5">
+                                <p className="font-semibold text-blue-950">
+                                  📋 Step 3 Required: Farmer Confirmation Before Listing Goes Live
+                                </p>
+                                <p className="text-[11px] text-blue-900">
+                                  Both AI ({lot.aiConfidenceScore}%) and Human Inspector ({lot.humanVerifierName}) verified this lot. The farmer must confirm in WhatsApp before buyers can bid.
+                                </p>
+                              </div>
+                              <Button
+                                type="button"
+                                size="sm"
+                                disabled={busyAction !== null}
+                                onClick={() =>
+                                  void handleSendWhatsApp({
+                                    buttonAction: `CONFIRM_PUBLISH:${lot.id}`,
+                                    actionKey: `CONFIRM_${lot.id}`,
+                                  })
+                                }
+                              >
+                                ✅ Confirm &amp; Publish Listing Live
+                              </Button>
+                            </div>
+                          ) : null}
+                        </div>
+
+                        {/* Lot Metrics */}
                         <div className="grid grid-cols-3 gap-2 rounded-md bg-[var(--muted)]/60 p-2.5">
                           <div>
-                            <span className="text-[var(--muted-foreground)]">Lot Quantity</span>
+                            <span className="text-[var(--muted-foreground)]">
+                              Lot Quantity
+                            </span>
                             <p className="text-sm font-semibold">
                               {lot.quantityKg.toLocaleString('en-IN')} kg
                             </p>
                           </div>
                           <div>
-                            <span className="text-[var(--muted-foreground)]">Reserve Benchmark</span>
+                            <span className="text-[var(--muted-foreground)]">
+                              Farmer Reserve
+                            </span>
                             <p className="text-sm font-semibold">
                               ₹{lot.reservePricePerKg.toLocaleString('en-IN')}/kg
                             </p>
                           </div>
                           <div>
-                            <span className="text-[var(--muted-foreground)]">Current Top Bid</span>
+                            <span className="text-[var(--muted-foreground)]">
+                              AI Best Net In-Hand
+                            </span>
                             <p className="text-sm font-semibold text-[var(--primary)]">
-                              {lot.highestBidPerKg
-                                ? `₹${lot.highestBidPerKg.toLocaleString('en-IN')}/kg`
+                              {bestBid
+                                ? `₹${bestBid.netFarmerPayout.toLocaleString('en-IN')} (₹${bestBid.netEffectivePerKg}/kg)`
                                 : 'No bids yet'}
                             </p>
-                            {lot.highestBidderName ? (
-                              <p className="truncate text-[10px] text-[var(--muted-foreground)]">
-                                by {lot.highestBidderName}
+                            {bestBid ? (
+                              <p className="truncate text-[10px] font-medium text-emerald-800">
+                                ⭐ {bestBid.anonymousBuyerCode}
                               </p>
                             ) : null}
                           </div>
                         </div>
 
+                        {/* Anonymous Bids Comparison Table & AI Recommendation */}
+                        {anonymousBids.length > 0 ? (
+                          <div className="space-y-2 rounded-md border border-emerald-200 bg-emerald-50/30 p-3">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <p className="flex items-center gap-1.5 font-semibold text-zinc-900">
+                                <EyeOff
+                                  className="h-3.5 w-3.5 text-[var(--primary)]"
+                                  aria-hidden="true"
+                                />
+                                Farmer View: Anonymous Bids &amp; AI Net-Payout Comparison (Buyer Names Hidden)
+                              </p>
+                              <span className="text-[10px] font-medium text-zinc-600">
+                                Sorted by Net Cash In-Hand After All Costs
+                              </span>
+                            </div>
+
+                            <div className="space-y-2">
+                              {anonymousBids
+                                .slice()
+                                .sort(
+                                  (a, b) =>
+                                    b.netFarmerPayout - a.netFarmerPayout,
+                                )
+                                .map((bid) => (
+                                  <div
+                                    key={bid.bidId}
+                                    className={`rounded-md border p-2.5 ${
+                                      bid.isAiBestChoice
+                                        ? 'border-amber-400 bg-amber-50/70'
+                                        : 'border-zinc-200 bg-white'
+                                    }`}
+                                  >
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                      <div className="flex flex-wrap items-center gap-1.5">
+                                        <span className="font-bold text-zinc-900">
+                                          {bid.anonymousBuyerCode}
+                                        </span>
+                                        <span className="rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] text-zinc-700">
+                                          {bid.buyerRating} • {bid.distanceKm} km
+                                        </span>
+                                        {bid.isAiBestChoice ? (
+                                          <span className="rounded-full bg-amber-400/90 px-2 py-0.5 text-[10px] font-bold text-amber-950">
+                                            ⭐ AI BEST CHOICE AFTER ALL COSTS
+                                          </span>
+                                        ) : null}
+                                      </div>
+
+                                      {isLiveForBids ? (
+                                        <Button
+                                          type="button"
+                                          size="sm"
+                                          variant={
+                                            bid.isAiBestChoice
+                                              ? 'default'
+                                              : 'outline'
+                                          }
+                                          disabled={busyAction !== null}
+                                          onClick={() =>
+                                            void handleSendWhatsApp({
+                                              buttonAction: `ACCEPT_BID:${lot.id}:${bid.anonymousBuyerCode}`,
+                                              actionKey: `ACCEPT_${lot.id}_${bid.anonymousBuyerCode}`,
+                                            })
+                                          }
+                                          className="h-7 text-[11px]"
+                                        >
+                                          {bid.isAiBestChoice
+                                            ? `⭐ Choose ${bid.anonymousBuyerCode}`
+                                            : `Choose ${bid.anonymousBuyerCode}`}
+                                        </Button>
+                                      ) : null}
+                                    </div>
+
+                                    <div className="mt-1.5 grid grid-cols-2 gap-2 text-[11px] sm:grid-cols-4">
+                                      <div>
+                                        <span className="text-zinc-500">
+                                          Gross Bid:
+                                        </span>{' '}
+                                        <strong>
+                                          ₹{bid.bidPerKg}/kg (₹
+                                          {bid.grossAmount.toLocaleString(
+                                            'en-IN',
+                                          )}
+                                          )
+                                        </strong>
+                                      </div>
+                                      <div>
+                                        <span className="text-zinc-500">
+                                          1.5% Fee:
+                                        </span>{' '}
+                                        <strong>
+                                          -₹
+                                          {bid.commissionAmount.toLocaleString(
+                                            'en-IN',
+                                          )}
+                                        </strong>
+                                      </div>
+                                      <div>
+                                        <span className="text-zinc-500">
+                                          Transport Cost:
+                                        </span>{' '}
+                                        <strong>
+                                          {bid.transportDeduction === 0
+                                            ? '₹0 (Farm-Gate)'
+                                            : `-₹${bid.transportDeduction.toLocaleString('en-IN')} (Hub)`}
+                                        </strong>
+                                      </div>
+                                      <div>
+                                        <span className="text-zinc-500">
+                                          Net In-Hand:
+                                        </span>{' '}
+                                        <strong className="text-emerald-800">
+                                          ₹
+                                          {bid.netFarmerPayout.toLocaleString(
+                                            'en-IN',
+                                          )}{' '}
+                                          (₹{bid.netEffectivePerKg}/kg)
+                                        </strong>
+                                      </div>
+                                    </div>
+
+                                    <p className="mt-1 text-[11px] text-zinc-700">
+                                      🧠 {bid.aiRecommendationReason}
+                                    </p>
+                                  </div>
+                                ))}
+                            </div>
+                          </div>
+                        ) : null}
+
+                        {/* Terminal States OR Live Bidding + Farmer Early Close Controls */}
                         {isAccepted ? (
                           <div className="flex items-center gap-2 rounded-md border border-emerald-300 bg-emerald-100/70 px-3 py-2 text-emerald-950">
-                            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700" aria-hidden="true" />
+                            <CheckCircle2
+                              className="h-4 w-4 shrink-0 text-emerald-700"
+                              aria-hidden="true"
+                            />
                             <span>
-                              Sold to <strong>{lot.highestBidderName}</strong> at{' '}
-                              <strong>₹{lot.highestBidPerKg}/kg</strong> via Farmer WhatsApp acceptance. Escrow settlement &amp; dispatch active.
+                              Bidding closed by Farmer! Sold to anonymous buyer{' '}
+                              <strong>
+                                {lot.acceptedAnonymousCode ??
+                                  lot.highestBidderName}
+                              </strong>{' '}
+                              at <strong>₹{lot.highestBidPerKg}/kg</strong>. T+0
+                              Escrow settlement locked.
                             </span>
                           </div>
-                        ) : (
-                          <div className="space-y-2 rounded-md border border-[var(--border)] p-3">
-                            <div className="flex flex-wrap items-end gap-2">
-                              <div className="w-36 space-y-1">
-                                <Label htmlFor={`bid-input-${lot.id}`} className="text-[11px]">
-                                  Your Bid (₹/kg)
+                        ) : isWithdrawn ? (
+                          <div className="flex items-center gap-2 rounded-md border border-rose-300 bg-rose-50 px-3 py-2 text-rose-950">
+                            <LogOut
+                              className="h-4 w-4 shrink-0 text-rose-700"
+                              aria-hidden="true"
+                            />
+                            <span>
+                              <strong>
+                                Bidding Closed Early by Farmer — Chose No One:
+                              </strong>{' '}
+                              Farmer withdrew this lot with ₹0 penalty to sell
+                              elsewhere.
+                            </span>
+                          </div>
+                        ) : isLiveForBids ? (
+                          <div className="space-y-2.5 rounded-md border border-[var(--border)] p-3">
+                            <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
+                              <div className="space-y-1 sm:col-span-3">
+                                <Label
+                                  htmlFor={`bid-input-${lot.id}`}
+                                  className="text-[11px]"
+                                >
+                                  Bid Offer (₹/kg)
                                 </Label>
                                 <div className="relative">
                                   <IndianRupee
@@ -619,44 +1112,119 @@ export default function WhatsAppAndLiveBiddingDemoPage() {
                                 </div>
                               </div>
 
-                              <Button
-                                type="button"
-                                size="sm"
-                                disabled={busyAction !== null || !isValidBid}
-                                data-testid={`place-bid-btn-${lot.id}`}
-                                onClick={() => void handlePlaceBid(lot)}
-                                className="flex-1"
-                              >
-                                {busyAction === `BID_${lot.id}`
-                                  ? 'Sending to WhatsApp...'
-                                  : 'Place Bid & Notify Farmer on WhatsApp'}
-                              </Button>
+                              <div className="space-y-1 sm:col-span-5">
+                                <Label
+                                  htmlFor={`delivery-mode-${lot.id}`}
+                                  className="text-[11px]"
+                                >
+                                  Pickup / Logistics Terms
+                                </Label>
+                                <Select
+                                  id={`delivery-mode-${lot.id}`}
+                                  value={deliveryMode}
+                                  onChange={(e) =>
+                                    setDeliveryModes((prev) => ({
+                                      ...prev,
+                                      [lot.id]: e.target.value as
+                                        | 'FARM_GATE_PICKUP'
+                                        | 'HUB_DELIVERY',
+                                    }))
+                                  }
+                                >
+                                  <option value="FARM_GATE_PICKUP">
+                                    🚜 Farm-Gate Pickup (₹0 farmer transport cost)
+                                  </option>
+                                  <option value="HUB_DELIVERY">
+                                    🚚 Mandi Hub Delivery (-₹4/kg farmer transport cost)
+                                  </option>
+                                </Select>
+                              </div>
+
+                              <div className="flex items-end sm:col-span-4">
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  disabled={busyAction !== null || !isValidBid}
+                                  data-testid={`place-bid-btn-${lot.id}`}
+                                  onClick={() => void handlePlaceBid(lot)}
+                                  className="h-9 w-full"
+                                >
+                                  {busyAction === `BID_${lot.id}`
+                                    ? 'Sending...'
+                                    : 'Place Anonymous Bid'}
+                                </Button>
+                              </div>
                             </div>
 
                             {isValidBid ? (
-                              <div className="grid grid-cols-3 gap-2 border-t border-[var(--border)] pt-2 text-[11px]">
+                              <div className="grid grid-cols-4 gap-2 border-t border-[var(--border)] pt-2 text-[11px]">
                                 <div>
-                                  <span className="text-[var(--muted-foreground)]">Gross Bid:</span>{' '}
+                                  <span className="text-[var(--muted-foreground)]">
+                                    Gross:
+                                  </span>{' '}
                                   <span className="font-semibold">
                                     ₹{grossBid.toLocaleString('en-IN')}
                                   </span>
                                 </div>
                                 <div>
-                                  <span className="text-[var(--muted-foreground)]">Fee (1.5%):</span>{' '}
+                                  <span className="text-[var(--muted-foreground)]">
+                                    Fee (1.5%):
+                                  </span>{' '}
                                   <span className="font-semibold">
-                                    ₹{fee.toLocaleString('en-IN')}
+                                    -₹{fee.toLocaleString('en-IN')}
                                   </span>
                                 </div>
                                 <div>
-                                  <span className="text-[var(--muted-foreground)]">Net to Farmer:</span>{' '}
+                                  <span className="text-[var(--muted-foreground)]">
+                                    Transport:
+                                  </span>{' '}
+                                  <span className="font-semibold">
+                                    <Truck
+                                      className="mr-0.5 inline h-3 w-3"
+                                      aria-hidden="true"
+                                    />
+                                    {transportTotal === 0
+                                      ? '₹0'
+                                      : `-₹${transportTotal.toLocaleString('en-IN')}`}
+                                  </span>
+                                </div>
+                                <div>
+                                  <span className="text-[var(--muted-foreground)]">
+                                    Net In-Hand:
+                                  </span>{' '}
                                   <span className="font-semibold text-[var(--primary)]">
                                     ₹{netToFarmer.toLocaleString('en-IN')}
                                   </span>
                                 </div>
                               </div>
                             ) : null}
+
+                            {/* Farmer Early Close & Sell Elsewhere Liberty Bar */}
+                            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-200 pt-2">
+                              <span className="text-[11px] text-zinc-600">
+                                <strong>Farmer Liberty:</strong> Close bidding
+                                before timer ends &amp; choose one buyer or no
+                                one:
+                              </span>
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                disabled={busyAction !== null}
+                                onClick={() =>
+                                  void handleSendWhatsApp({
+                                    buttonAction: `WITHDRAW_SELL_ELSEWHERE:${lot.id}`,
+                                    actionKey: `WITHDRAW_${lot.id}`,
+                                  })
+                                }
+                                className="h-7 border-rose-300 text-[11px] text-rose-800 hover:bg-rose-50"
+                              >
+                                🚪 Close Bidding Early &amp; Choose No One (Sell
+                                Elsewhere)
+                              </Button>
+                            </div>
                           </div>
-                        )}
+                        ) : null}
                       </CardContent>
                     </Card>
                   );

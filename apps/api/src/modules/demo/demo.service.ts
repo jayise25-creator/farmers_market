@@ -20,22 +20,33 @@ import {
   seedSystemAndDemoData,
 } from './demo-seed.util';
 import {
+  DemoHumanVerifyProduceDto,
   DemoPlaceBidDto,
   DemoVerificationDecisionDto,
   DemoWhatsAppSendDto,
 } from './demo.dto';
 import {
+  type AnonymousBidEntry,
   type DemoWhatsAppLocale,
   type WhatsAppActionButton,
+  buildAiVerifiedPendingHumanReply,
+  buildAnonymousBidAndAiAdvisorReply,
+  buildAskBidDurationReply,
   buildAskCropReply,
+  buildAskFarmerPublishConfirmationReply,
+  buildAskMediaReply,
   buildAskPriceReply,
   buildAskQtyReply,
   buildBidDecisionReply,
-  buildBidNotificationReply,
   buildInvalidNumberReply,
   buildListingCreatedReply,
   buildLocaleChangedReply,
+  formatInr,
+  getMediaSuitabilityGuidance,
   normalizeDemoLocale,
+  parseAnonymousBids,
+  recomputeAiBestChoice,
+  resolveAnonymousBuyerMeta,
 } from './demo-whatsapp.helper';
 
 const DEMO_FARMER_PHONE = '+91 98450 12345';
@@ -305,12 +316,90 @@ export class DemoService {
         state: conversation.state,
         draftCrop: conversation.draftCrop,
         draftQtyKg: conversation.draftQtyKg,
+        draftReservePrice: conversation.draftReservePrice,
+        draftDurationHours: conversation.draftDurationHours,
+        draftMediaType: conversation.draftMediaType,
         createdAt: conversation.createdAt,
         updatedAt: conversation.updatedAt,
       },
       messages: conversation.messages,
       listings,
     };
+  }
+
+  async humanVerifyProduceListing(
+    listingId: string,
+    dto: DemoHumanVerifyProduceDto,
+  ) {
+    this.assertDemoEnabled();
+    await this.ensureWhatsAppSeeded();
+
+    await this.prisma.$transaction(async (tx) => {
+      const listing = await tx.demoProduceListing.findUnique({
+        where: { id: listingId },
+      });
+      if (!listing) {
+        throw new NotFoundException('Produce listing not found.');
+      }
+
+      const convo = await tx.whatsAppConversation.findUniqueOrThrow({
+        where: { phoneNumber: DEMO_FARMER_PHONE },
+      });
+      const locale = normalizeDemoLocale(convo.preferredLocale);
+
+      if (dto.decision === 'REJECT') {
+        await tx.demoProduceListing.update({
+          where: { id: listing.id },
+          data: {
+            humanVerificationStatus: 'REJECTED',
+            humanVerifierName: 'Ananya Deshmukh (Quality & KYC Inspector)',
+            humanVerifiedAt: new Date(),
+            status: DemoProduceListingStatus.FARMER_REJECTED,
+          },
+        });
+        await this.appendOutbound(
+          tx,
+          convo.id,
+          `⚠️ Human Quality Inspector requested a clearer crop video for *${listing.cropName}*: ${dto.inspectorNotes ?? 'Please re-upload a well-lit 20s crate video.'}`,
+        );
+        return;
+      }
+
+      const updated = await tx.demoProduceListing.update({
+        where: { id: listing.id },
+        data: {
+          humanVerificationStatus: 'VERIFIED',
+          humanVerifierName: 'Ananya Deshmukh (Quality & KYC Inspector)',
+          humanVerifiedAt: new Date(),
+          status: DemoProduceListingStatus.AWAITING_FARMER_CONFIRMATION,
+        },
+      });
+
+      await tx.whatsAppConversation.update({
+        where: { id: convo.id },
+        data: { state: WhatsAppConversationState.ASK_FINAL_CONFIRMATION },
+      });
+
+      const confirmPrompt = buildAskFarmerPublishConfirmationReply(locale, {
+        listingId: updated.id,
+        cropName: updated.cropName,
+        quantityKg: updated.quantityKg,
+        reservePricePerKg: updated.reservePricePerKg,
+        biddingDurationHours: updated.biddingDurationHours,
+        aiConfidenceScore: updated.aiConfidenceScore,
+        humanVerifierName:
+          updated.humanVerifierName ?? 'Ananya Deshmukh (Quality & KYC Inspector)',
+      });
+
+      await this.appendOutbound(
+        tx,
+        convo.id,
+        confirmPrompt.text,
+        confirmPrompt.buttons,
+      );
+    });
+
+    return this.getWhatsAppState();
   }
 
   async sendWhatsAppMessage(dto: DemoWhatsAppSendDto) {
@@ -336,7 +425,6 @@ export class DemoService {
       const rawText = dto.text?.trim() ?? '';
       const rawAction = dto.buttonAction?.trim() ?? '';
 
-      // Pure language switcher update with no inbound message text/action
       if (!rawText && !rawAction) {
         if (dto.locale) {
           const reply = buildLocaleChangedReply(activeLocale);
@@ -356,10 +444,139 @@ export class DemoService {
         },
       });
 
-      // 1. Handle ACCEPT_BID or REJECT_BID action (button click or explicit text command)
+      // 1. Handle Human Inspector verification trigger from WhatsApp shortcut
+      if (rawAction.startsWith('HUMAN_VERIFY_LOT:')) {
+        const targetId = rawAction.split(':')[1];
+        const listing = targetId
+          ? await tx.demoProduceListing.findUnique({ where: { id: targetId } })
+          : await tx.demoProduceListing.findFirst({
+              where: {
+                status: DemoProduceListingStatus.PENDING_AI_AND_HUMAN_VERIFICATION,
+              },
+              orderBy: { createdAt: 'desc' },
+            });
+
+        if (listing) {
+          const updated = await tx.demoProduceListing.update({
+            where: { id: listing.id },
+            data: {
+              humanVerificationStatus: 'VERIFIED',
+              humanVerifierName: 'Ananya Deshmukh (Quality & KYC Inspector)',
+              humanVerifiedAt: new Date(),
+              status: DemoProduceListingStatus.AWAITING_FARMER_CONFIRMATION,
+            },
+          });
+          await tx.whatsAppConversation.update({
+            where: { id: convo.id },
+            data: { state: WhatsAppConversationState.ASK_FINAL_CONFIRMATION },
+          });
+          const confirmPrompt = buildAskFarmerPublishConfirmationReply(
+            activeLocale,
+            {
+              listingId: updated.id,
+              cropName: updated.cropName,
+              quantityKg: updated.quantityKg,
+              reservePricePerKg: updated.reservePricePerKg,
+              biddingDurationHours: updated.biddingDurationHours,
+              aiConfidenceScore: updated.aiConfidenceScore,
+              humanVerifierName:
+                updated.humanVerifierName ??
+                'Ananya Deshmukh (Quality & KYC Inspector)',
+            },
+          );
+          await this.appendOutbound(
+            tx,
+            convo.id,
+            confirmPrompt.text,
+            confirmPrompt.buttons,
+          );
+          return;
+        }
+      }
+
+      // 2. Handle Farmer Pre-Listing Final Confirmation (CONFIRM_PUBLISH / CANCEL_PUBLISH)
+      if (
+        rawAction.startsWith('CONFIRM_PUBLISH:') ||
+        rawAction.startsWith('CANCEL_PUBLISH:')
+      ) {
+        const isConfirm = rawAction.startsWith('CONFIRM_PUBLISH:');
+        const targetId = rawAction.split(':')[1];
+        const listing = targetId
+          ? await tx.demoProduceListing.findUnique({ where: { id: targetId } })
+          : await tx.demoProduceListing.findFirst({
+              where: {
+                status: DemoProduceListingStatus.AWAITING_FARMER_CONFIRMATION,
+              },
+              orderBy: { createdAt: 'desc' },
+            });
+
+        if (!listing) {
+          await this.appendOutbound(
+            tx,
+            convo.id,
+            'No lot is currently waiting for pre-listing confirmation.',
+          );
+          return;
+        }
+
+        if (!isConfirm) {
+          await tx.demoProduceListing.update({
+            where: { id: listing.id },
+            data: {
+              farmerConfirmedListing: false,
+              status: DemoProduceListingStatus.WITHDRAWN_SELL_ELSEWHERE,
+            },
+          });
+          await tx.whatsAppConversation.update({
+            where: { id: convo.id },
+            data: { state: WhatsAppConversationState.IDLE },
+          });
+          await this.appendOutbound(
+            tx,
+            convo.id,
+            `🛑 Listing cancelled by Farmer before publication (*${listing.cropName}*). Your harvest was NOT published and you retain 100% freedom.`,
+            [
+              {
+                label: '🌾 Start New Guided Crop Listing',
+                action: 'START_GUIDED_LISTING',
+              },
+            ],
+          );
+          return;
+        }
+
+        const endsAt = new Date(
+          Date.now() + listing.biddingDurationHours * 60 * 60 * 1000,
+        );
+        const published = await tx.demoProduceListing.update({
+          where: { id: listing.id },
+          data: {
+            farmerConfirmedListing: true,
+            status: DemoProduceListingStatus.OPEN_FOR_BIDS,
+            biddingEndsAt: endsAt,
+          },
+        });
+        await tx.whatsAppConversation.update({
+          where: { id: convo.id },
+          data: { state: WhatsAppConversationState.IDLE },
+        });
+        const reply = buildListingCreatedReply(
+          activeLocale,
+          published.cropName,
+          published.quantityKg,
+          published.reservePricePerKg,
+          published.biddingDurationHours,
+          published.id,
+        );
+        await this.appendOutbound(tx, convo.id, reply.text, reply.buttons);
+        return;
+      }
+
+      // 3. Handle ACCEPT_BID, REJECT_BID, or WITHDRAW_SELL_ELSEWHERE (Close Bidding Early & Choose One Buyer or No One)
       if (
         rawAction.startsWith('ACCEPT_BID') ||
-        rawAction.startsWith('REJECT_BID')
+        rawAction.startsWith('REJECT_BID') ||
+        rawAction.startsWith('WITHDRAW_SELL_ELSEWHERE')
       ) {
         await this.handleFarmerDecisionAction(
           tx,
@@ -370,45 +587,36 @@ export class DemoService {
         return;
       }
 
-      // 2. Handle Quick-List preset
+      // 4. Handle Guided Listing Start or Quick-List preset
       const lowerText = rawText.toLowerCase();
       if (
+        rawAction === 'START_GUIDED_LISTING' ||
         rawAction === 'QUICK_LIST_CHILLI' ||
-        lowerText.includes('quick-list') ||
-        lowerText.includes('list byadgi chilli')
+        lowerText === 'namaste' ||
+        lowerText === 'hi' ||
+        lowerText === 'hello' ||
+        lowerText === 'start'
       ) {
-        await tx.demoProduceListing.create({
-          data: {
-            farmerPhone: convo.phoneNumber,
-            farmerName: convo.farmerName,
-            cropName: 'Byadgi Chilli (Fresh Harvest Lot)',
-            quantityKg: 1500,
-            reservePricePerKg: 180,
-            location: 'Haveri, Karnataka',
-            status: DemoProduceListingStatus.OPEN_FOR_BIDS,
-          },
-        });
         await tx.whatsAppConversation.update({
           where: { id: convo.id },
           data: {
-            state: WhatsAppConversationState.IDLE,
+            state: WhatsAppConversationState.ASK_CROP,
             draftCrop: null,
             draftQtyKg: null,
+            draftReservePrice: null,
+            draftDurationHours: null,
+            draftMediaType: null,
           },
         });
-        const reply = buildListingCreatedReply(
-          activeLocale,
-          'Byadgi Chilli (Fresh Harvest Lot)',
-          1500,
-          180,
-        );
+        const reply = buildAskCropReply(activeLocale);
         await this.appendOutbound(tx, convo.id, reply.text, reply.buttons);
         return;
       }
 
-      // 3. Handle Check Bids status shortcut
+      // 5. Handle Check Bids / Anonymous Bid Comparison
       if (
         rawAction === 'CHECK_BIDS' ||
+        rawAction.startsWith('COMPARE_BIDS') ||
         lowerText.includes('check my bids') ||
         lowerText === 'bids'
       ) {
@@ -416,71 +624,28 @@ export class DemoService {
         return;
       }
 
-      // 4. Multi-step conversational state machine
-      if (
-        convo.state === WhatsAppConversationState.IDLE ||
-        convo.state === WhatsAppConversationState.AWAITING_DECISION
-      ) {
-        const isGreeting =
-          lowerText === 'namaste' ||
-          lowerText === 'hi' ||
-          lowerText === 'hello' ||
-          lowerText === 'start' ||
-          lowerText.includes('namaste') ||
-          lowerText.includes('start listing');
-
-        if (isGreeting) {
-          await tx.whatsAppConversation.update({
-            where: { id: convo.id },
-            data: {
-              state: WhatsAppConversationState.ASK_CROP,
-              draftCrop: null,
-              draftQtyKg: null,
-            },
-          });
-          await this.appendOutbound(
-            tx,
-            convo.id,
-            buildAskCropReply(activeLocale),
-          );
-          return;
-        }
-
-        // Direct crop name typed right away from IDLE -> smoothly advance to ASK_QTY
+      // 6. Handle explicit step buttons (SELECT_CROP, SELECT_QTY, SELECT_PRICE, SET_DURATION, UPLOAD_MEDIA)
+      if (rawAction.startsWith('SELECT_CROP:') || convo.state === WhatsAppConversationState.ASK_CROP) {
+        const cropName = rawAction.startsWith('SELECT_CROP:')
+          ? rawAction.slice('SELECT_CROP:'.length)
+          : rawText;
         await tx.whatsAppConversation.update({
           where: { id: convo.id },
           data: {
             state: WhatsAppConversationState.ASK_QTY,
-            draftCrop: rawText,
-            draftQtyKg: null,
+            draftCrop: cropName,
           },
         });
-        await this.appendOutbound(
-          tx,
-          convo.id,
-          buildAskQtyReply(activeLocale, rawText),
-        );
+        const reply = buildAskQtyReply(activeLocale, cropName);
+        await this.appendOutbound(tx, convo.id, reply.text, reply.buttons);
         return;
       }
 
-      if (convo.state === WhatsAppConversationState.ASK_CROP) {
-        await tx.whatsAppConversation.update({
-          where: { id: convo.id },
-          data: {
-            state: WhatsAppConversationState.ASK_QTY,
-            draftCrop: rawText,
-          },
-        });
-        await this.appendOutbound(
-          tx,
-          convo.id,
-          buildAskQtyReply(activeLocale, rawText),
-        );
-        return;
-      }
-
-      if (convo.state === WhatsAppConversationState.ASK_QTY) {
-        const parsedQty = this.parsePositiveInt(rawText);
+      if (rawAction.startsWith('SELECT_QTY:') || convo.state === WhatsAppConversationState.ASK_QTY) {
+        const qtyInput = rawAction.startsWith('SELECT_QTY:')
+          ? rawAction.slice('SELECT_QTY:'.length)
+          : rawText;
+        const parsedQty = this.parsePositiveInt(qtyInput);
         if (!parsedQty) {
           await this.appendOutbound(
             tx,
@@ -489,7 +654,7 @@ export class DemoService {
           );
           return;
         }
-        const cropName = convo.draftCrop ?? 'Fresh Produce';
+        const cropName = convo.draftCrop ?? 'Fresh Produce Lot';
         await tx.whatsAppConversation.update({
           where: { id: convo.id },
           data: {
@@ -497,16 +662,16 @@ export class DemoService {
             draftQtyKg: parsedQty,
           },
         });
-        await this.appendOutbound(
-          tx,
-          convo.id,
-          buildAskPriceReply(activeLocale, cropName, parsedQty),
-        );
+        const reply = buildAskPriceReply(activeLocale, cropName, parsedQty);
+        await this.appendOutbound(tx, convo.id, reply.text, reply.buttons);
         return;
       }
 
-      if (convo.state === WhatsAppConversationState.ASK_PRICE) {
-        const parsedPrice = this.parsePositiveInt(rawText);
+      if (rawAction.startsWith('SELECT_PRICE:') || convo.state === WhatsAppConversationState.ASK_PRICE) {
+        const priceInput = rawAction.startsWith('SELECT_PRICE:')
+          ? rawAction.slice('SELECT_PRICE:'.length)
+          : rawText;
+        const parsedPrice = this.parsePositiveInt(priceInput);
         if (!parsedPrice) {
           await this.appendOutbound(
             tx,
@@ -515,38 +680,140 @@ export class DemoService {
           );
           return;
         }
-        const cropName = convo.draftCrop ?? 'Fresh Produce';
-        const qtyKg = convo.draftQtyKg ?? 1000;
-
-        await tx.demoProduceListing.create({
-          data: {
-            farmerPhone: convo.phoneNumber,
-            farmerName: convo.farmerName,
-            cropName,
-            quantityKg: qtyKg,
-            reservePricePerKg: parsedPrice,
-            location: 'Haveri, Karnataka',
-            status: DemoProduceListingStatus.OPEN_FOR_BIDS,
-          },
-        });
-
+        const cropName = convo.draftCrop ?? 'Fresh Produce Lot';
+        const qtyKg = convo.draftQtyKg ?? 1500;
         await tx.whatsAppConversation.update({
           where: { id: convo.id },
           data: {
-            state: WhatsAppConversationState.IDLE,
-            draftCrop: null,
-            draftQtyKg: null,
+            state: WhatsAppConversationState.ASK_BID_DURATION,
+            draftReservePrice: parsedPrice,
           },
         });
-
-        const reply = buildListingCreatedReply(
+        const reply = buildAskBidDurationReply(
           activeLocale,
           cropName,
           qtyKg,
           parsedPrice,
         );
         await this.appendOutbound(tx, convo.id, reply.text, reply.buttons);
+        return;
       }
+
+      if (
+        rawAction.startsWith('SET_DURATION:') ||
+        convo.state === WhatsAppConversationState.ASK_BID_DURATION
+      ) {
+        const durationInput = rawAction.startsWith('SET_DURATION:')
+          ? rawAction.slice('SET_DURATION:'.length)
+          : rawText;
+        const parsedHours = this.parsePositiveInt(durationInput);
+        if (!parsedHours) {
+          await this.appendOutbound(
+            tx,
+            convo.id,
+            buildInvalidNumberReply(activeLocale, 'hours (e.g. 2, 6, 12, 24)'),
+          );
+          return;
+        }
+        const cropName = convo.draftCrop ?? 'Fresh Produce Lot';
+        await tx.whatsAppConversation.update({
+          where: { id: convo.id },
+          data: {
+            state: WhatsAppConversationState.ASK_MEDIA,
+            draftDurationHours: parsedHours,
+          },
+        });
+        const reply = buildAskMediaReply(activeLocale, cropName, parsedHours);
+        await this.appendOutbound(tx, convo.id, reply.text, reply.buttons);
+        return;
+      }
+
+      if (
+        rawAction.startsWith('UPLOAD_MEDIA:') ||
+        convo.state === WhatsAppConversationState.ASK_MEDIA
+      ) {
+        const mediaType = rawAction.startsWith('UPLOAD_MEDIA:')
+          ? rawAction.slice('UPLOAD_MEDIA:'.length)
+          : lowerText.includes('photo')
+            ? 'PHOTO'
+            : 'VIDEO_AND_PHOTO';
+        const cropName = convo.draftCrop ?? 'Byadgi Dry Red Chilli (Grade A)';
+        const qtyKg = convo.draftQtyKg ?? 1500;
+        const reservePrice = convo.draftReservePrice ?? 180;
+        const durationHours = convo.draftDurationHours ?? 6;
+        const guidance = getMediaSuitabilityGuidance(cropName);
+
+        const createdLot = await tx.demoProduceListing.create({
+          data: {
+            farmerPhone: convo.phoneNumber,
+            farmerName: convo.farmerName,
+            cropName,
+            quantityKg: qtyKg,
+            reservePricePerKg: reservePrice,
+            location: 'Haveri, Karnataka',
+            status:
+              DemoProduceListingStatus.PENDING_AI_AND_HUMAN_VERIFICATION,
+            biddingDurationHours: durationHours,
+            biddingEndsAt: new Date(
+              Date.now() + durationHours * 60 * 60 * 1000,
+            ),
+            mediaType,
+            mediaSuitabilityNote: guidance.suitabilityNote,
+            mediaUrl:
+              mediaType === 'PHOTO'
+                ? '/demo-media/farmer-crop-macro-photo.jpg'
+                : '/demo-media/farmer-20s-harvest-video.mp4',
+            aiVerificationStatus: 'VERIFIED',
+            aiConfidenceScore: guidance.confidenceScore,
+            aiQualitySummary: guidance.aiQualitySummary,
+            humanVerificationStatus: 'PENDING',
+            humanVerifierName: null,
+            humanVerifiedAt: null,
+            farmerConfirmedListing: false,
+            anonymousBidsJson: JSON.stringify([]),
+          },
+        });
+
+        await tx.whatsAppConversation.update({
+          where: { id: convo.id },
+          data: {
+            state: WhatsAppConversationState.AWAITING_VERIFICATION,
+            draftCrop: null,
+            draftQtyKg: null,
+            draftReservePrice: null,
+            draftDurationHours: null,
+            draftMediaType: null,
+          },
+        });
+
+        const reply = buildAiVerifiedPendingHumanReply(activeLocale, {
+          listingId: createdLot.id,
+          cropName: createdLot.cropName,
+          quantityKg: createdLot.quantityKg,
+          reservePricePerKg: createdLot.reservePricePerKg,
+          biddingDurationHours: createdLot.biddingDurationHours,
+          mediaType: createdLot.mediaType,
+          aiConfidenceScore: createdLot.aiConfidenceScore,
+          aiQualitySummary:
+            createdLot.aiQualitySummary ?? guidance.aiQualitySummary,
+        });
+        await this.appendOutbound(tx, convo.id, reply.text, reply.buttons);
+        return;
+      }
+
+      // Fallback from IDLE/AWAITING: treat typed text as a new crop name to start Step 1->2
+      await tx.whatsAppConversation.update({
+        where: { id: convo.id },
+        data: {
+          state: WhatsAppConversationState.ASK_QTY,
+          draftCrop: rawText,
+          draftQtyKg: null,
+          draftReservePrice: null,
+          draftDurationHours: null,
+        },
+      });
+      const reply = buildAskQtyReply(activeLocale, rawText);
+      await this.appendOutbound(tx, convo.id, reply.text, reply.buttons);
     });
 
     return this.getWhatsAppState();
@@ -564,17 +831,63 @@ export class DemoService {
       throw new NotFoundException('Produce listing not found.');
     }
 
+    const buyerMeta = resolveAnonymousBuyerMeta(dto.bidderName.trim());
+    const deliveryMode = dto.deliveryMode ?? buyerMeta.defaultDeliveryMode;
+    const transportCostPerKg = deliveryMode === 'FARM_GATE_PICKUP' ? 0 : 4;
+    const pickupTerms =
+      deliveryMode === 'FARM_GATE_PICKUP'
+        ? 'Farm-Gate Pickup (₹0 farmer transport cost)'
+        : 'Mandi Hub Delivery (₹4/kg transport & hamali cost)';
+
     const grossAmount = listing.quantityKg * dto.bidPerKg;
     const commissionAmount = Math.round(grossAmount * 0.015);
-    const netFarmerPayout = grossAmount - commissionAmount;
+    const transportDeduction = listing.quantityKg * transportCostPerKg;
+    const netFarmerPayout =
+      grossAmount - commissionAmount - transportDeduction;
+    const netEffectivePerKg =
+      Math.round((netFarmerPayout / listing.quantityKg) * 100) / 100;
+
+    const existingBids = parseAnonymousBids(listing.anonymousBidsJson).filter(
+      (b) => b.anonymousBuyerCode !== buyerMeta.code,
+    );
+
+    const newBidEntry: AnonymousBidEntry = {
+      bidId: `bid-${Date.now()}`,
+      anonymousBuyerCode: buyerMeta.code,
+      realBuyerName: dto.bidderName.trim(),
+      buyerRating: buyerMeta.rating,
+      deliveryMode,
+      pickupTerms,
+      distanceKm: buyerMeta.distanceKm,
+      bidPerKg: dto.bidPerKg,
+      transportCostPerKg,
+      grossAmount,
+      commissionAmount,
+      transportDeduction,
+      netFarmerPayout,
+      netEffectivePerKg,
+      paymentSpeed: 'Instant T+0 Weighbridge Escrow',
+      isAiBestChoice: false,
+      aiRecommendationReason: '',
+      createdAt: new Date().toISOString(),
+    };
+
+    const allBids = recomputeAiBestChoice(
+      [...existingBids, newBidEntry],
+      listing.quantityKg,
+    );
+    const bestBid = allBids.find((b) => b.isAiBestChoice) ?? newBidEntry;
+    const latestWithAi =
+      allBids.find((b) => b.bidId === newBidEntry.bidId) ?? newBidEntry;
 
     const updatedListing = await this.prisma.$transaction(async (tx) => {
       const updated = await tx.demoProduceListing.update({
         where: { id: listing.id },
         data: {
           status: DemoProduceListingStatus.BID_RECEIVED,
-          highestBidPerKg: dto.bidPerKg,
-          highestBidderName: dto.bidderName.trim(),
+          highestBidPerKg: Math.max(...allBids.map((b) => b.bidPerKg)),
+          highestBidderName: `${bestBid.anonymousBuyerCode} (Best Net Payout)`,
+          anonymousBidsJson: JSON.stringify(allBids),
         },
       });
 
@@ -584,15 +897,13 @@ export class DemoService {
       });
 
       const activeLocale = normalizeDemoLocale(convo.preferredLocale);
-      const notification = buildBidNotificationReply(activeLocale, {
+      const notification = buildAnonymousBidAndAiAdvisorReply(activeLocale, {
         listingId: updated.id,
         cropName: updated.cropName,
         quantityKg: updated.quantityKg,
-        bidderName: dto.bidderName.trim(),
-        bidPerKg: dto.bidPerKg,
-        grossAmount,
-        commissionAmount,
-        netFarmerPayout,
+        biddingDurationHours: updated.biddingDurationHours,
+        latestBid: latestWithAi,
+        allBids,
       });
 
       await this.appendOutbound(
@@ -623,34 +934,110 @@ export class DemoService {
     locale: DemoWhatsAppLocale,
     rawAction: string,
   ): Promise<void> {
-    const isAccept = rawAction.startsWith('ACCEPT_BID');
-    const targetListingId = rawAction.includes(':')
-      ? rawAction.split(':')[1]
-      : undefined;
+    const parts = rawAction.split(':');
+    const actionType = parts[0];
+    const targetListingId = parts[1];
+    const selectedBuyerCode = parts.slice(2).join(':') || undefined;
 
     const listing = targetListingId
-      ? await tx.demoProduceListing.findUnique({ where: { id: targetListingId } })
+      ? await tx.demoProduceListing.findUnique({
+          where: { id: targetListingId },
+        })
       : await tx.demoProduceListing.findFirst({
-          where: { status: DemoProduceListingStatus.BID_RECEIVED },
+          where: {
+            status: {
+              in: [
+                DemoProduceListingStatus.BID_RECEIVED,
+                DemoProduceListingStatus.OPEN_FOR_BIDS,
+              ],
+            },
+          },
           orderBy: { updatedAt: 'desc' },
         });
 
-    if (!listing || !listing.highestBidPerKg || !listing.highestBidderName) {
+    if (!listing) {
       await this.appendOutbound(
         tx,
         conversationId,
-        'No pending bid offer is currently awaiting your decision. Ask a buyer on the right to place a live bid!',
+        'No active produce lot found for this decision.',
       );
       return;
     }
 
-    const nextStatus = isAccept
-      ? DemoProduceListingStatus.FARMER_ACCEPTED
-      : DemoProduceListingStatus.FARMER_REJECTED;
+    if (actionType === 'WITHDRAW_SELL_ELSEWHERE') {
+      await tx.demoProduceListing.update({
+        where: { id: listing.id },
+        data: {
+          status: DemoProduceListingStatus.WITHDRAWN_SELL_ELSEWHERE,
+          biddingEndsAt: new Date(),
+          acceptedAnonymousCode: null,
+        },
+      });
+      await tx.whatsAppConversation.update({
+        where: { id: conversationId },
+        data: { state: WhatsAppConversationState.IDLE },
+      });
+      const text = buildBidDecisionReply(
+        locale,
+        'WITHDRAWN_SELL_ELSEWHERE',
+        { cropName: listing.cropName },
+      );
+      await this.appendOutbound(tx, conversationId, text, [
+        {
+          label: '🌾 Start New Guided Crop Listing',
+          action: 'START_GUIDED_LISTING',
+        },
+        { label: '📊 View My Lots', action: 'CHECK_BIDS' },
+      ]);
+      return;
+    }
+
+    if (actionType === 'REJECT_BID') {
+      await tx.demoProduceListing.update({
+        where: { id: listing.id },
+        data: { status: DemoProduceListingStatus.FARMER_REJECTED },
+      });
+      await tx.whatsAppConversation.update({
+        where: { id: conversationId },
+        data: { state: WhatsAppConversationState.IDLE },
+      });
+      const text = buildBidDecisionReply(locale, 'REJECTED', {
+        cropName: listing.cropName,
+      });
+      await this.appendOutbound(tx, conversationId, text, [
+        { label: '📊 View My Lots', action: 'CHECK_BIDS' },
+      ]);
+      return;
+    }
+
+    // ACCEPT_BID (closes bidding early and selects the chosen anonymous buyer)
+    const bids = parseAnonymousBids(listing.anonymousBidsJson);
+    const chosenBid =
+      (selectedBuyerCode
+        ? bids.find((b) => b.anonymousBuyerCode === selectedBuyerCode)
+        : undefined) ??
+      bids.find((b) => b.isAiBestChoice) ??
+      bids[0];
+
+    const finalCode =
+      chosenBid?.anonymousBuyerCode ??
+      selectedBuyerCode ??
+      'Verified Buyer #B-209';
+    const finalBidPerKg =
+      chosenBid?.bidPerKg ?? listing.highestBidPerKg ?? listing.reservePricePerKg;
+    const finalNetPayout =
+      chosenBid?.netFarmerPayout ??
+      Math.round(listing.quantityKg * finalBidPerKg * 0.985);
 
     await tx.demoProduceListing.update({
       where: { id: listing.id },
-      data: { status: nextStatus },
+      data: {
+        status: DemoProduceListingStatus.FARMER_ACCEPTED,
+        acceptedAnonymousCode: finalCode,
+        highestBidPerKg: finalBidPerKg,
+        highestBidderName: finalCode,
+        biddingEndsAt: new Date(),
+      },
     });
 
     await tx.whatsAppConversation.update({
@@ -658,19 +1045,19 @@ export class DemoService {
       data: { state: WhatsAppConversationState.IDLE },
     });
 
-    const gross = listing.quantityKg * listing.highestBidPerKg;
-    const fee = Math.round(gross * 0.015);
-    const net = gross - fee;
-
-    const text = buildBidDecisionReply(locale, isAccept, {
+    const text = buildBidDecisionReply(locale, 'ACCEPTED', {
       cropName: listing.cropName,
-      bidderName: listing.highestBidderName,
-      bidPerKg: listing.highestBidPerKg,
-      netFarmerPayout: net,
+      anonymousBuyerCode: finalCode,
+      bidPerKg: finalBidPerKg,
+      netFarmerPayout: finalNetPayout,
     });
 
     await this.appendOutbound(tx, conversationId, text, [
-      { label: '📊 Check My Active Lots', action: 'CHECK_BIDS' },
+      { label: '📊 View My Active Lots', action: 'CHECK_BIDS' },
+      {
+        label: '🌾 List Another Crop Lot',
+        action: 'START_GUIDED_LISTING',
+      },
     ]);
   }
 
@@ -681,24 +1068,56 @@ export class DemoService {
   ): Promise<void> {
     const lots = await tx.demoProduceListing.findMany({
       orderBy: { createdAt: 'desc' },
-      take: 4,
+      take: 5,
     });
 
+    const buttons: WhatsAppActionButton[] = [];
     const lines = lots.map((lot) => {
-      const bidText = lot.highestBidPerKg
-        ? `Best Bid ₹${lot.highestBidPerKg}/kg (${lot.highestBidderName})`
-        : 'Awaiting bids';
-      return `• ${lot.cropName} (${lot.quantityKg} kg) — ${lot.status.replace(/_/g, ' ')} • ${bidText}`;
+      const bids = parseAnonymousBids(lot.anonymousBidsJson);
+      const bestBid = bids.find((b) => b.isAiBestChoice) ?? bids[0];
+      if (
+        (lot.status === DemoProduceListingStatus.BID_RECEIVED ||
+          lot.status === DemoProduceListingStatus.OPEN_FOR_BIDS) &&
+        bestBid
+      ) {
+        buttons.push({
+          label: `⭐ Accept AI Best Choice on ${lot.cropName.split(' ')[0]}: ${bestBid.anonymousBuyerCode} (Net ${formatInr(bestBid.netFarmerPayout)})`,
+          action: `ACCEPT_BID:${lot.id}:${bestBid.anonymousBuyerCode}`,
+        });
+        buttons.push({
+          label: `🚪 Close ${lot.cropName.split(' ')[0]} Early & Sell Elsewhere (Choose No One)`,
+          action: `WITHDRAW_SELL_ELSEWHERE:${lot.id}`,
+        });
+      }
+      const bidSummary = bestBid
+        ? `${bids.length} Anonymous Bid(s) • ⭐ AI Best Choice: *${bestBid.anonymousBuyerCode}* → Net In-Hand *${formatInr(bestBid.netFarmerPayout)}* (₹${bestBid.netEffectivePerKg}/kg after all costs)`
+        : lot.status ===
+            DemoProduceListingStatus.PENDING_AI_AND_HUMAN_VERIFICATION
+          ? '🤖 AI Verified • ⏳ Waiting for Human Inspector'
+          : lot.status === DemoProduceListingStatus.AWAITING_FARMER_CONFIRMATION
+            ? '✅ AI + Human Verified • Waiting for Your Confirmation to List'
+            : 'No bids yet';
+      return `• *${lot.cropName}* (${lot.quantityKg} kg • ${lot.biddingDurationHours}h window) — ${lot.status.replace(/_/g, ' ')}\n  ${bidSummary}`;
+    });
+
+    buttons.push({
+      label: '🌾 Start New Guided Crop Listing',
+      action: 'START_GUIDED_LISTING',
     });
 
     const header =
       locale === 'hi'
-        ? '📊 आपकी सक्रिय फसलों की स्थिति:'
+        ? '📊 *आपकी फसलों की गुप्त बोलियां और AI शुद्ध-आय तुलना:*'
         : locale === 'kn'
-          ? '📊 ನಿಮ್ಮ ಸಕ್ರಿಯ ಬೆಳೆಗಳ ಸ್ಥಿತಿ:'
-          : '📊 Active Marketplace Produce Lots:';
+          ? '📊 *ನಿಮ್ಮ ಬೆಳೆಗಳ ಅನಾಮಧೇಯ ಬಿಡ್‌ಗಳು ಮತ್ತು AI ನಿವ್ವಳ ಆದಾಯ ಹೋಲಿಕೆ:*'
+          : '📊 *Your Lots — Anonymous Bids & AI Net-Payout Comparison:*';
 
-    await this.appendOutbound(tx, conversationId, `${header}\n\n${lines.join('\n')}`);
+    await this.appendOutbound(
+      tx,
+      conversationId,
+      `${header}\n\n${lines.join('\n\n')}`,
+      buttons.slice(0, 5),
+    );
   }
 
   private async appendOutbound(
@@ -712,7 +1131,8 @@ export class DemoService {
         conversationId,
         direction: WhatsAppMessageDirection.OUTBOUND,
         text,
-        buttonsJson: buttons && buttons.length > 0 ? JSON.stringify(buttons) : null,
+        buttonsJson:
+          buttons && buttons.length > 0 ? JSON.stringify(buttons) : null,
       },
     });
   }
@@ -721,25 +1141,53 @@ export class DemoService {
     action: string,
     locale: DemoWhatsAppLocale,
   ): string {
+    if (action.startsWith('SELECT_CROP:')) {
+      return `🌾 Crop: ${action.slice('SELECT_CROP:'.length)}`;
+    }
+    if (action.startsWith('SELECT_QTY:')) {
+      return `📦 Quantity: ${action.slice('SELECT_QTY:'.length)} kg`;
+    }
+    if (action.startsWith('SELECT_PRICE:')) {
+      return `💰 Reserve Price: ₹${action.slice('SELECT_PRICE:'.length)}/kg`;
+    }
+    if (action.startsWith('SET_DURATION:')) {
+      return `⏱️ Set Bidding Time Window: ${action.slice('SET_DURATION:'.length)} Hours`;
+    }
+    if (action.startsWith('UPLOAD_MEDIA:')) {
+      const m = action.slice('UPLOAD_MEDIA:'.length);
+      return m === 'PHOTO'
+        ? '📸 Uploaded Multi-Angle Crop Photos'
+        : '🎥 Uploaded 20s Harvest Crate Video + Close-Up Photo';
+    }
+    if (action.startsWith('HUMAN_VERIFY_LOT:')) {
+      return '👩‍🔬 Human Quality Inspector Verified Crop Video & Grade A';
+    }
+    if (action.startsWith('CONFIRM_PUBLISH:')) {
+      return '✅ I Confirm — Publish My Verified Lot Live for Bidding';
+    }
+    if (action.startsWith('CANCEL_PUBLISH:')) {
+      return '❌ Cancel — Do Not Publish Listing';
+    }
     if (action.startsWith('ACCEPT_BID')) {
+      const parts = action.split(':');
+      const buyerCode = parts.slice(2).join(':') || 'Anonymous Buyer';
       return locale === 'hi'
-        ? '✅ प्रस्ताव स्वीकार करें'
+        ? `✅ बोली बंद करें और ${buyerCode} को चुनें`
         : locale === 'kn'
-          ? '✅ ಆಫರ್ ಸ್ವೀಕರಿಸಿ'
-          : '✅ Accept Offer';
+          ? `✅ ಬಿಡ್ಡಿಂಗ್ ಮುಚ್ಚಿ ಮತ್ತು ${buyerCode} ಆಯ್ಕೆಮಾಡಿ`
+          : `✅ Close Bidding & Accept ${buyerCode}`;
+    }
+    if (action.startsWith('WITHDRAW_SELL_ELSEWHERE')) {
+      return '🚪 Close Bidding Early & Choose No One (Sell Elsewhere — ₹0 Penalty)';
     }
     if (action.startsWith('REJECT_BID')) {
-      return locale === 'hi'
-        ? '❌ अस्वीकार करें'
-        : locale === 'kn'
-          ? '❌ ತಿರಸ್ಕರಿಸಿ'
-          : '❌ Reject Offer';
+      return '❌ Decline Offer';
     }
-    if (action === 'QUICK_LIST_CHILLI') {
-      return '⚡ Quick-List: Byadgi Chilli (1,500 kg @ ₹180/kg)';
+    if (action === 'START_GUIDED_LISTING' || action === 'QUICK_LIST_CHILLI') {
+      return '🌾 Start New Guided Crop Listing';
     }
     if (action === 'CHECK_BIDS') {
-      return '📊 Check My Bids';
+      return '📊 View Anonymous Bids & AI Best Choice';
     }
     return action;
   }

@@ -139,6 +139,10 @@ enum WhatsAppConversationState {
   ASK_CROP
   ASK_QTY
   ASK_PRICE
+  ASK_BID_DURATION
+  ASK_MEDIA
+  AWAITING_VERIFICATION
+  ASK_FINAL_CONFIRMATION
   AWAITING_DECISION
 }
 
@@ -148,10 +152,13 @@ enum WhatsAppMessageDirection {
 }
 
 enum DemoProduceListingStatus {
+  PENDING_AI_AND_HUMAN_VERIFICATION
+  AWAITING_FARMER_CONFIRMATION
   OPEN_FOR_BIDS
   BID_RECEIVED
   FARMER_ACCEPTED
   FARMER_REJECTED
+  WITHDRAWN_SELL_ELSEWHERE
 }
 
 enum ListingStatus {
@@ -724,16 +731,20 @@ model OrganisationInvitation {
 }
 
 model WhatsAppConversation {
-  id              String                    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  phoneNumber     String                    @unique @db.VarChar(32)
-  farmerName      String                    @db.VarChar(160)
-  preferredLocale String                    @default("en") @db.VarChar(10)
-  state           WhatsAppConversationState @default(IDLE)
-  draftCrop       String?                   @db.VarChar(160)
-  draftQtyKg      Int?
-  createdAt       DateTime                  @default(now()) @db.Timestamptz(6)
-  updatedAt       DateTime                  @updatedAt @db.Timestamptz(6)
-  messages        WhatsAppMessage[]
+  id                 String                    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  phoneNumber        String                    @unique @db.VarChar(32)
+  farmerName         String                    @db.VarChar(160)
+  preferredLocale    String                    @default("en") @db.VarChar(10)
+  state              WhatsAppConversationState @default(IDLE)
+  draftCrop          String?                   @db.VarChar(160)
+  draftQtyKg         Int?
+  draftReservePrice  Int?
+  draftDurationHours Int?
+  draftMediaType     String?                   @db.VarChar(32)
+  draftMediaUrl      String?                   @db.VarChar(500)
+  createdAt          DateTime                  @default(now()) @db.Timestamptz(6)
+  updatedAt          DateTime                  @updatedAt @db.Timestamptz(6)
+  messages           WhatsAppMessage[]
 }
 
 model WhatsAppMessage {
@@ -749,18 +760,32 @@ model WhatsAppMessage {
 }
 
 model DemoProduceListing {
-  id                String                   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  farmerPhone       String                   @db.VarChar(32)
-  farmerName        String                   @db.VarChar(160)
-  cropName          String                   @db.VarChar(160)
-  quantityKg        Int
-  reservePricePerKg Int
-  location          String                   @db.VarChar(200)
-  status            DemoProduceListingStatus @default(OPEN_FOR_BIDS)
-  highestBidPerKg   Int?
-  highestBidderName String?                  @db.VarChar(200)
-  createdAt         DateTime                 @default(now()) @db.Timestamptz(6)
-  updatedAt         DateTime                 @updatedAt @db.Timestamptz(6)
+  id                      String                   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  farmerPhone             String                   @db.VarChar(32)
+  farmerName              String                   @db.VarChar(160)
+  cropName                String                   @db.VarChar(160)
+  quantityKg              Int
+  reservePricePerKg       Int
+  location                String                   @db.VarChar(200)
+  status                  DemoProduceListingStatus @default(OPEN_FOR_BIDS)
+  biddingDurationHours    Int                      @default(12)
+  biddingEndsAt           DateTime?                @db.Timestamptz(6)
+  mediaType               String                   @default("VIDEO_AND_PHOTO") @db.VarChar(32)
+  mediaSuitabilityNote    String?                  @db.VarChar(500)
+  mediaUrl                String?                  @db.VarChar(500)
+  aiVerificationStatus    String                   @default("VERIFIED") @db.VarChar(32)
+  aiConfidenceScore       Int                      @default(96)
+  aiQualitySummary        String?                  @db.VarChar(1000)
+  humanVerificationStatus String                   @default("VERIFIED") @db.VarChar(32)
+  humanVerifierName       String?                  @db.VarChar(160)
+  humanVerifiedAt         DateTime?                @db.Timestamptz(6)
+  farmerConfirmedListing  Boolean                  @default(true)
+  anonymousBidsJson       String?                  @db.VarChar(8000)
+  acceptedAnonymousCode   String?                  @db.VarChar(64)
+  highestBidPerKg         Int?
+  highestBidderName       String?                  @db.VarChar(200)
+  createdAt               DateTime                 @default(now()) @db.Timestamptz(6)
+  updatedAt               DateTime                 @updatedAt @db.Timestamptz(6)
 
   @@index([status, createdAt])
 }

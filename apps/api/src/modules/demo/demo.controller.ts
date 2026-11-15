@@ -16,6 +16,7 @@ import {
 } from '@prisma/client';
 import { AuthCryptoService } from '../auth/auth-crypto.service';
 import {
+  DemoHumanVerifyProduceDto,
   DemoPlaceBidDto,
   DemoVerificationDecisionDto,
   DemoWhatsAppSendDto,
@@ -76,6 +77,15 @@ export class DemoController {
   @HttpCode(HttpStatus.OK)
   placeBid(@Body() body: DemoPlaceBidDto) {
     return this.demoService.placeBid(body);
+  }
+
+  @Post('produce-listings/:id/human-verify')
+  @HttpCode(HttpStatus.OK)
+  humanVerifyProduceListing(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() body: DemoHumanVerifyProduceDto,
+  ) {
+    return this.demoService.humanVerifyProduceListing(id, body);
   }
 
   private tryExtractUserId(authorization?: string): string | null {

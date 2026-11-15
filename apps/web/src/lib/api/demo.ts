@@ -129,10 +129,28 @@ export function placeDemoBid(payload: {
   listingId: string;
   bidderName: string;
   bidPerKg: number;
+  deliveryMode?: 'FARM_GATE_PICKUP' | 'HUB_DELIVERY';
 }): Promise<PlaceDemoBidResponse> {
   return apiRequest<PlaceDemoBidResponse>('/demo/place-bid', {
     method: 'POST',
     skipAuthRefresh: true,
     body: JSON.stringify(payload),
   });
+}
+
+export function humanVerifyDemoProduceListing(
+  listingId: string,
+  payload: {
+    decision: 'APPROVE' | 'REJECT';
+    inspectorNotes?: string;
+  },
+): Promise<WhatsAppDemoStateResponse> {
+  return apiRequest<WhatsAppDemoStateResponse>(
+    `/demo/produce-listings/${listingId}/human-verify`,
+    {
+      method: 'POST',
+      skipAuthRefresh: true,
+      body: JSON.stringify(payload),
+    },
+  );
 }

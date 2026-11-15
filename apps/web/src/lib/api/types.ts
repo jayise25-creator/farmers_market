@@ -184,15 +184,43 @@ export type WhatsAppConversationState =
   | 'ASK_CROP'
   | 'ASK_QTY'
   | 'ASK_PRICE'
+  | 'ASK_BID_DURATION'
+  | 'ASK_MEDIA'
+  | 'AWAITING_VERIFICATION'
+  | 'ASK_FINAL_CONFIRMATION'
   | 'AWAITING_DECISION';
 
 export type WhatsAppMessageDirection = 'INBOUND' | 'OUTBOUND';
 
 export type DemoProduceListingStatus =
+  | 'PENDING_AI_AND_HUMAN_VERIFICATION'
+  | 'AWAITING_FARMER_CONFIRMATION'
   | 'OPEN_FOR_BIDS'
   | 'BID_RECEIVED'
   | 'FARMER_ACCEPTED'
-  | 'FARMER_REJECTED';
+  | 'FARMER_REJECTED'
+  | 'WITHDRAWN_SELL_ELSEWHERE';
+
+export interface AnonymousBidEntry {
+  bidId: string;
+  anonymousBuyerCode: string;
+  realBuyerName: string;
+  buyerRating: string;
+  deliveryMode: 'FARM_GATE_PICKUP' | 'HUB_DELIVERY';
+  pickupTerms: string;
+  distanceKm: number;
+  bidPerKg: number;
+  transportCostPerKg: number;
+  grossAmount: number;
+  commissionAmount: number;
+  transportDeduction: number;
+  netFarmerPayout: number;
+  netEffectivePerKg: number;
+  paymentSpeed: string;
+  isAiBestChoice: boolean;
+  aiRecommendationReason: string;
+  createdAt: string;
+}
 
 export interface WhatsAppConversation {
   id: string;
@@ -202,6 +230,9 @@ export interface WhatsAppConversation {
   state: WhatsAppConversationState;
   draftCrop: string | null;
   draftQtyKg: number | null;
+  draftReservePrice?: number | null;
+  draftDurationHours?: number | null;
+  draftMediaType?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -224,6 +255,20 @@ export interface DemoProduceListing {
   reservePricePerKg: number;
   location: string;
   status: DemoProduceListingStatus;
+  biddingDurationHours: number;
+  biddingEndsAt: string | null;
+  mediaType: string;
+  mediaSuitabilityNote: string | null;
+  mediaUrl: string | null;
+  aiVerificationStatus: string;
+  aiConfidenceScore: number;
+  aiQualitySummary: string | null;
+  humanVerificationStatus: string;
+  humanVerifierName: string | null;
+  humanVerifiedAt: string | null;
+  farmerConfirmedListing: boolean;
+  anonymousBidsJson: string | null;
+  acceptedAnonymousCode: string | null;
   highestBidPerKg: number | null;
   highestBidderName: string | null;
   createdAt: string;

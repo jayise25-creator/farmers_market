@@ -68,4 +68,18 @@ export class DemoPlaceBidDto {
   @IsInt()
   @Min(1)
   bidPerKg!: number;
+
+  @IsOptional()
+  @IsIn(['FARM_GATE_PICKUP', 'HUB_DELIVERY'])
+  deliveryMode?: 'FARM_GATE_PICKUP' | 'HUB_DELIVERY';
+}
+
+export class DemoHumanVerifyProduceDto {
+  @IsIn(['APPROVE', 'REJECT'])
+  decision!: 'APPROVE' | 'REJECT';
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  inspectorNotes?: string;
 }
