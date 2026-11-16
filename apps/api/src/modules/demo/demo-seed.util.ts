@@ -887,11 +887,11 @@ export async function seedSystemAndDemoData(prisma: PrismaClient): Promise<void>
             direction: WhatsAppMessageDirection.OUTBOUND,
             text:
               '🌾 *Namaste Basavaraj Patil ji! Welcome to Krishi Saathi.*\n\n' +
-              '1️⃣ *Byadgi Dry Red Chilli (1,500 kg • 6h Bidding Window)* — AI (96%) + Human Verified ✅ & Confirmed by You. *2 Anonymous Bids Received!*\n' +
-              '   • ⭐ *AI Best Choice: Verified Buyer #B-209* (@ ₹186/kg, Farm-Gate Pickup ₹0 transport) → *Net In-Hand: ₹2,74,815 (₹183.21/kg)*\n' +
+              '1️⃣ *Byadgi Dry Red Chilli (1,500 kg • 6h Bidding Window)* — Human Inspector Verified ✅ & Confirmed by You. *2 Anonymous Bids Received!*\n' +
+              '   • ⭐ *Best Choice: Verified Buyer #B-209* (@ ₹186/kg, Farm-Gate Pickup ₹0 transport) → *Net In-Hand: ₹2,74,815 (₹183.21/kg)*\n' +
               '   • *Verified Buyer #B-315* (@ ₹188/kg, Hub Delivery -₹6,000 transport) → *Net In-Hand: ₹2,71,770 (₹181.18/kg)*\n' +
               '   _(#B-209 gives you ₹3,045 MORE net cash in hand after all transport & fee costs!)_\n\n' +
-              '2️⃣ *Nashik Red Onion (2,000 kg • 12h Window)* — AI Vision (95%) Passed ✅ • Awaiting Human Inspector approval before we ask your confirmation to list.',
+              '2️⃣ *Nashik Red Onion (2,000 kg • 12h Window)* — Photo/Video Uploaded • Awaiting Human Inspector approval before we ask your confirmation to list.',
             buttonsJson: JSON.stringify([
               {
                 label: '⭐ Accept AI Best Choice: Verified Buyer #B-209 (Net ₹2,74,815)',

@@ -51,10 +51,8 @@ import {
   resolveAnonymousBuyerMeta,
 } from './demo-whatsapp.helper';
 import {
-  type CropMediaVerificationResult,
   getGeminiEngineStatus,
   testGeminiConnection,
-  verifyCropMediaWithGemini,
 } from './gemini-crop-verifier';
 
 const DEMO_FARMER_PHONE = '+91 98450 12345';
@@ -371,10 +369,28 @@ export class DemoService {
             status: DemoProduceListingStatus.FARMER_REJECTED,
           },
         });
+        await tx.whatsAppConversation.update({
+          where: { id: convo.id },
+          data: {
+            state: WhatsAppConversationState.ASK_MEDIA,
+            draftCrop: listing.cropName,
+            draftQtyKg: listing.quantityKg,
+            draftReservePrice: listing.reservePricePerKg,
+            draftDurationHours: listing.biddingDurationHours,
+          },
+        });
+        const rejectedReply = buildAiRejectedMediaReply(locale, {
+          cropName: listing.cropName,
+          detectedItem: 'Rejected by Human Quality Inspector',
+          rejectionReason:
+            dto.inspectorNotes ??
+            `The uploaded photo/video does not clearly show raw harvested ${listing.cropName}. Please upload a clear crop photo or 20s video.`,
+        });
         await this.appendOutbound(
           tx,
           convo.id,
-          `⚠️ Human Quality Inspector requested a clearer crop video for *${listing.cropName}*: ${dto.inspectorNotes ?? 'Please re-upload a well-lit 20s crate video.'}`,
+          rejectedReply.text,
+          rejectedReply.buttons,
         );
         return;
       }
@@ -420,37 +436,9 @@ export class DemoService {
     this.assertDemoEnabled();
     await this.ensureWhatsAppSeeded();
 
-    const preConvo = await this.prisma.whatsAppConversation.findUnique({
-      where: { phoneNumber: DEMO_FARMER_PHONE },
-    });
-    const preRawAction = dto.buttonAction?.trim() ?? '';
-    const preRawText = dto.text?.trim() ?? '';
     const hasUploadedMedia = Boolean(
       dto.mediaBase64 && dto.mediaBase64.trim().length > 0,
     );
-    const isMediaUploadStep =
-      preRawAction.startsWith('UPLOAD_MEDIA:') ||
-      preConvo?.state === WhatsAppConversationState.ASK_MEDIA ||
-      hasUploadedMedia;
-
-    let precomputedAiResult: CropMediaVerificationResult | null = null;
-    if (isMediaUploadStep && hasUploadedMedia) {
-      const resolvedMediaType = preRawAction.startsWith('UPLOAD_MEDIA:')
-        ? preRawAction.slice('UPLOAD_MEDIA:'.length)
-        : preRawText.toLowerCase().includes('photo')
-          ? 'PHOTO'
-          : 'VIDEO_AND_PHOTO';
-      const resolvedCropName =
-        preConvo?.draftCrop ?? 'Byadgi Dry Red Chilli (Grade A)';
-      precomputedAiResult = await verifyCropMediaWithGemini({
-        cropName: resolvedCropName,
-        mediaType: resolvedMediaType,
-        mediaBase64: dto.mediaBase64,
-        mediaMimeType: dto.mediaMimeType,
-        mediaFileName: dto.mediaFileName,
-        mediaVisualStats: dto.mediaVisualStats,
-      });
-    }
 
     await this.prisma.$transaction(async (tx) => {
       const convo = await tx.whatsAppConversation.findUniqueOrThrow({
@@ -491,8 +479,12 @@ export class DemoService {
         },
       });
 
-      // 1. Handle Human Inspector verification trigger from WhatsApp shortcut
-      if (rawAction.startsWith('HUMAN_VERIFY_LOT:')) {
+      // 1. Handle Human Inspector Approve / Reject trigger from WhatsApp shortcut
+      if (
+        rawAction.startsWith('HUMAN_VERIFY_LOT:') ||
+        rawAction.startsWith('HUMAN_REJECT_LOT:')
+      ) {
+        const isReject = rawAction.startsWith('HUMAN_REJECT_LOT:');
         const targetId = rawAction.split(':')[1];
         const listing = targetId
           ? await tx.demoProduceListing.findUnique({ where: { id: targetId } })
@@ -504,6 +496,40 @@ export class DemoService {
             });
 
         if (listing) {
+          if (isReject) {
+            await tx.demoProduceListing.update({
+              where: { id: listing.id },
+              data: {
+                humanVerificationStatus: 'REJECTED',
+                humanVerifierName: 'Ananya Deshmukh (Quality & KYC Inspector)',
+                humanVerifiedAt: new Date(),
+                status: DemoProduceListingStatus.FARMER_REJECTED,
+              },
+            });
+            await tx.whatsAppConversation.update({
+              where: { id: convo.id },
+              data: {
+                state: WhatsAppConversationState.ASK_MEDIA,
+                draftCrop: listing.cropName,
+                draftQtyKg: listing.quantityKg,
+                draftReservePrice: listing.reservePricePerKg,
+                draftDurationHours: listing.biddingDurationHours,
+              },
+            });
+            const rejectedReply = buildAiRejectedMediaReply(activeLocale, {
+              cropName: listing.cropName,
+              detectedItem: 'Rejected by Human Quality Inspector',
+              rejectionReason: `The uploaded photo/video does not clearly show raw harvested ${listing.cropName}. Please upload a clear crop photo or 20s video.`,
+            });
+            await this.appendOutbound(
+              tx,
+              convo.id,
+              rejectedReply.text,
+              rejectedReply.buttons,
+            );
+            return;
+          }
+
           const updated = await tx.demoProduceListing.update({
             where: { id: listing.id },
             data: {
@@ -782,7 +808,7 @@ export class DemoService {
       ) {
         const cropName = convo.draftCrop ?? 'Byadgi Dry Red Chilli (Grade A)';
 
-        // Strict Check: Stage 1 AI CANNOT approve if the farmer did not attach a photo or video file!
+        // Strict Check: Cannot proceed if the farmer did not attach a photo or video file!
         if (!hasUploadedMedia) {
           await tx.whatsAppConversation.update({
             where: { id: convo.id },
@@ -804,31 +830,7 @@ export class DemoService {
           return;
         }
 
-        // Strict Check 2: Stage 1 AI REJECTS if the uploaded photo/video does not match the selected crop!
-        if (precomputedAiResult && !precomputedAiResult.isApproved) {
-          await tx.whatsAppConversation.update({
-            where: { id: convo.id },
-            data: {
-              state: WhatsAppConversationState.ASK_MEDIA,
-              draftCrop: cropName,
-            },
-          });
-          const rejectedReply = buildAiRejectedMediaReply(activeLocale, {
-            cropName,
-            detectedItem: precomputedAiResult.detectedItem,
-            rejectionReason:
-              precomputedAiResult.rejectionReason ??
-              `The uploaded image does not show ${cropName}.`,
-          });
-          await this.appendOutbound(
-            tx,
-            convo.id,
-            rejectedReply.text,
-            rejectedReply.buttons,
-          );
-          return;
-        }
-
+        // Bypass AI prediction completely — forward uploaded photo/video directly to Human Quality Inspector
         const mediaType = rawAction.startsWith('UPLOAD_MEDIA:')
           ? rawAction.slice('UPLOAD_MEDIA:'.length)
           : dto.mediaMimeType?.startsWith('image/') ||
@@ -838,8 +840,7 @@ export class DemoService {
         const qtyKg = convo.draftQtyKg ?? 1500;
         const reservePrice = convo.draftReservePrice ?? 180;
         const durationHours = convo.draftDurationHours ?? 6;
-        const guidance =
-          precomputedAiResult ?? getMediaSuitabilityGuidance(cropName);
+        const guidance = getMediaSuitabilityGuidance(cropName);
 
         const createdLot = await tx.demoProduceListing.create({
           data: {
@@ -1259,7 +1260,10 @@ export class DemoService {
         : '🎥 Attached & Uploaded Crop Video/Photo from Device';
     }
     if (action.startsWith('HUMAN_VERIFY_LOT:')) {
-      return '👩‍🔬 Human Quality Inspector Verified Crop Video & Grade A';
+      return '👩‍🔬 Human Quality Inspector Approved Crop Photo/Video';
+    }
+    if (action.startsWith('HUMAN_REJECT_LOT:')) {
+      return '❌ Human Quality Inspector Rejected Photo (Requested Real Crop Photo)';
     }
     if (action.startsWith('CONFIRM_PUBLISH:')) {
       return '✅ I Confirm — Publish My Verified Lot Live for Bidding';

@@ -3,7 +3,6 @@
 import * as React from 'react';
 import Link from 'next/link';
 import {
-  Bot,
   Camera,
   CheckCircle2,
   Clock,
@@ -315,12 +314,12 @@ function getListingStatusBadge(status: DemoProduceListingStatus) {
     case 'PENDING_AI_AND_HUMAN_VERIFICATION':
       return {
         variant: 'pendingVerification' as const,
-        label: 'CHECK 1 (AI) DONE • WAITING FOR CHECK 2 (HUMAN INSPECTOR)',
+        label: 'WAITING FOR HUMAN INSPECTOR TO VERIFY PHOTO/VIDEO',
       };
     case 'AWAITING_FARMER_CONFIRMATION':
       return {
         variant: 'draft' as const,
-        label: 'CHECK 1 & 2 DONE • WAITING FOR FARMER TO SAY "YES, LIST IT"',
+        label: 'HUMAN INSPECTOR APPROVED • WAITING FOR FARMER TO SAY "YES, LIST IT"',
       };
     case 'FARMER_ACCEPTED':
       return {
@@ -335,17 +334,17 @@ function getListingStatusBadge(status: DemoProduceListingStatus) {
     case 'FARMER_REJECTED':
       return {
         variant: 'rejected' as const,
-        label: 'REJECTED / DECLINED',
+        label: 'REJECTED BY HUMAN INSPECTOR / DECLINED',
       };
     case 'BID_RECEIVED':
       return {
         variant: 'verified' as const,
-        label: 'LIVE! SECRET BUYER OFFERS & AI BEST-CHOICE READY',
+        label: 'LIVE! SECRET BUYER OFFERS & BEST NET-PAYOUT READY',
       };
     default:
       return {
         variant: 'submitted' as const,
-        label: 'LIVE FOR BUYER OFFERS (AI + HUMAN APPROVED)',
+        label: 'LIVE FOR BUYER OFFERS (HUMAN INSPECTOR APPROVED)',
       };
   }
 }
@@ -589,10 +588,10 @@ export default function WhatsAppAndLiveBiddingDemoPage() {
                 className="h-6 w-6 text-[var(--primary)]"
                 aria-hidden="true"
               />
-              Farmer-First WhatsApp Assistant, AI + Human Crop Verification &amp; Anonymous Bidding
+              Farmer-First WhatsApp Assistant, Human Crop Verification &amp; Anonymous Bidding
             </h1>
             <p className="text-sm text-[var(--muted-foreground)]">
-              Farmers set their own bidding timer, upload suitable crop video/photos verified by AI Vision + Human Inspector, confirm before listing goes live, view strictly anonymous bids with AI net-payout advice after all costs, and can close bidding early to pick one buyer or choose no one to sell elsewhere.
+              Farmers set their own bidding timer, upload suitable crop video/photos verified directly by the Human Quality Inspector, confirm before listing goes live, view strictly anonymous bids with net-payout comparison after all costs, and can close bidding early to pick one buyer or choose no one to sell elsewhere.
             </p>
           </div>
         </div>
@@ -630,7 +629,7 @@ export default function WhatsAppAndLiveBiddingDemoPage() {
                       </div>
                     </div>
                     <span className="shrink-0 rounded-full bg-emerald-500/30 px-2 py-0.5 text-[10px] font-medium text-emerald-50">
-                      AI + Human Guard
+                      Human Verified
                     </span>
                   </div>
 
@@ -707,7 +706,8 @@ export default function WhatsAppAndLiveBiddingDemoPage() {
                                 const isStar = btn.label.startsWith('⭐');
                                 const isWithdraw =
                                   btn.action.startsWith('WITHDRAW_SELL_ELSEWHERE') ||
-                                  btn.action.startsWith('CANCEL_PUBLISH');
+                                  btn.action.startsWith('CANCEL_PUBLISH') ||
+                                  btn.action.startsWith('HUMAN_REJECT_LOT');
                                 const isMediaOption =
                                   btn.action.startsWith('UPLOAD_MEDIA:');
                                 return (
@@ -777,7 +777,7 @@ export default function WhatsAppAndLiveBiddingDemoPage() {
                                     }
                                     className="w-full cursor-pointer rounded-md border border-dashed border-rose-300 bg-rose-50/70 px-2.5 py-1 text-left text-[10px] font-medium text-rose-800 hover:bg-rose-100 disabled:opacity-50"
                                   >
-                                    🚫 Try continuing WITHOUT adding a photo (See AI block it)
+                                    🚫 Try continuing WITHOUT adding a photo (Blocked until photo attached)
                                   </button>
                                 </>
                               ) : null}
@@ -880,7 +880,7 @@ export default function WhatsAppAndLiveBiddingDemoPage() {
                       }
                       className="cursor-pointer rounded-full border border-emerald-500 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-[#075E54] hover:bg-emerald-100 disabled:opacity-50"
                     >
-                      🌾 + New Crop (Set Timer → Video/Photo → AI+Human Verify → Confirm)
+                      🌾 + New Crop (Set Timer → Video/Photo → Human Verify → Confirm)
                     </button>
                     <button
                       type="button"
@@ -939,7 +939,7 @@ export default function WhatsAppAndLiveBiddingDemoPage() {
               className="space-y-4 lg:col-span-7"
               data-testid="live-buyer-marketplace"
             >
-              {/* Simple 4-Step Visual Guide + Buyer Simulator Banner */}
+              {/* Simple 3-Step Visual Guide + Buyer Simulator Banner */}
               <Card className="border-emerald-200 bg-emerald-50/40">
                 <CardHeader className="pb-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -949,7 +949,7 @@ export default function WhatsAppAndLiveBiddingDemoPage() {
                         aria-hidden="true"
                       />
                       <CardTitle className="text-base">
-                        How It Works — 4 Easy Steps (Simple Guide)
+                        How It Works — 3 Easy Steps (Simple Guide)
                       </CardTitle>
                     </div>
                     <Badge
@@ -959,27 +959,21 @@ export default function WhatsAppAndLiveBiddingDemoPage() {
                       BUYER NAMES HIDDEN FROM FARMER
                     </Badge>
                   </div>
-                  <div className="mt-2 grid grid-cols-1 gap-2 text-xs sm:grid-cols-4">
+                  <div className="mt-2 grid grid-cols-1 gap-2 text-xs sm:grid-cols-3">
                     <div className="rounded-md border border-emerald-300 bg-white p-2">
                       <p className="font-bold text-emerald-900">1️⃣ Attach Photo/Video</p>
                       <p className="mt-0.5 text-[11px] text-zinc-600">
-                        Farmer MUST pick a real photo/video file. No photo = AI will NOT approve!
-                      </p>
-                    </div>
-                    <div className="rounded-md border border-emerald-300 bg-white p-2">
-                      <p className="font-bold text-emerald-900">2️⃣ AI Checks Photo</p>
-                      <p className="mt-0.5 text-[11px] text-zinc-600">
-                        AI checks your uploaded photo/video quality automatically.
+                        Farmer MUST pick a photo/video file from their device. Sent directly to the Human Inspector.
                       </p>
                     </div>
                     <div className="rounded-md border border-amber-400 bg-amber-50 p-2">
-                      <p className="font-bold text-amber-950">3️⃣ Human Inspector</p>
+                      <p className="font-bold text-amber-950">2️⃣ Human Inspector Verifies</p>
                       <p className="mt-0.5 text-[11px] text-amber-900">
-                        Human Officer sees the photo below &amp; clicks <strong>Approve Photo</strong>.
+                        Human Quality Inspector inspects the photo below &amp; clicks <strong>Approve Photo</strong> or <strong>Reject Photo</strong>.
                       </p>
                     </div>
                     <div className="rounded-md border border-blue-400 bg-blue-50 p-2">
-                      <p className="font-bold text-blue-950">4️⃣ Farmer Says &quot;Yes&quot;</p>
+                      <p className="font-bold text-blue-950">3️⃣ Farmer Says &quot;Yes&quot;</p>
                       <p className="mt-0.5 text-[11px] text-blue-900">
                         Farmer clicks <strong>Yes, Put My Crop LIVE</strong> before buyers can bid.
                       </p>
@@ -1128,7 +1122,7 @@ export default function WhatsAppAndLiveBiddingDemoPage() {
                       </CardHeader>
 
                       <CardContent className="space-y-3 text-xs">
-                        {/* Media Suitability + AI & Human Verification Pipeline */}
+                        {/* Media Suitability + Human Inspector Verification Pipeline */}
                         <div className="rounded-lg border border-[var(--border)] bg-[var(--card)] p-3 space-y-2">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--foreground)]">
@@ -1142,21 +1136,21 @@ export default function WhatsAppAndLiveBiddingDemoPage() {
                                 : '🎥 20s Crate/Heap Video + Close-Up Photo (Recommended)'}
                             </span>
                             <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-900">
-                                <Bot className="h-3 w-3" aria-hidden="true" />
-                                AI Verified ({lot.aiConfidenceScore}%)
-                              </span>
                               <span
                                 className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
                                   lot.humanVerificationStatus === 'VERIFIED'
                                     ? 'bg-emerald-100 text-emerald-900'
-                                    : 'bg-amber-100 text-amber-900'
+                                    : lot.humanVerificationStatus === 'REJECTED'
+                                      ? 'bg-rose-100 text-rose-900'
+                                      : 'bg-amber-100 text-amber-900'
                                 }`}
                               >
                                 👩‍🔬 Human Inspector:{' '}
                                 {lot.humanVerificationStatus === 'VERIFIED'
                                   ? 'Approved'
-                                  : 'Pending Review'}
+                                  : lot.humanVerificationStatus === 'REJECTED'
+                                    ? 'Rejected'
+                                    : 'Pending Review'}
                               </span>
                               <span
                                 className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
@@ -1175,7 +1169,7 @@ export default function WhatsAppAndLiveBiddingDemoPage() {
                           {lot.mediaUrl?.startsWith('data:image/') ? (
                             <div className="rounded-md border border-zinc-200 bg-zinc-50 p-2">
                               <p className="mb-1 text-[11px] font-semibold text-zinc-700">
-                                📷 Farmer&apos;s Uploaded Crop Photo (Shown to AI &amp; Human Inspector):
+                                📷 Farmer&apos;s Uploaded Crop Photo (For Human Inspector Review):
                               </p>
                               {/* eslint-disable-next-line @next/next/no-img-element */}
                               <img
@@ -1187,7 +1181,7 @@ export default function WhatsAppAndLiveBiddingDemoPage() {
                           ) : lot.mediaUrl?.startsWith('data:video/') ? (
                             <div className="rounded-md border border-zinc-200 bg-zinc-50 p-2">
                               <p className="mb-1 text-[11px] font-semibold text-zinc-700">
-                                🎥 Farmer&apos;s Uploaded Crop Video (Shown to AI &amp; Human Inspector):
+                                🎥 Farmer&apos;s Uploaded Crop Video (For Human Inspector Review):
                               </p>
                               <video
                                 src={lot.mediaUrl}
@@ -1204,21 +1198,15 @@ export default function WhatsAppAndLiveBiddingDemoPage() {
                             </p>
                           ) : null}
 
-                          {lot.aiQualitySummary ? (
-                            <p className="rounded bg-emerald-50/80 px-2.5 py-1.5 text-[11px] text-emerald-950">
-                              🤖 <strong>Check 1 (AI Result): {lot.aiQualitySummary}</strong>
-                            </p>
-                          ) : null}
-
-                          {/* Stage 2 Action: Human Quality Inspector Approval */}
+                          {/* Step 1 Action: Human Quality Inspector Approval */}
                           {isPendingHuman ? (
                             <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border-2 border-amber-400 bg-amber-50 p-3">
                               <div className="space-y-0.5">
                                 <p className="text-sm font-bold text-amber-950">
-                                  👩‍🔬 CHECK 2 (HUMAN INSPECTOR): Look at Farmer&apos;s Photo Above &amp; Click Approve
+                                  👩‍🔬 HUMAN INSPECTOR VERIFICATION: Look at Farmer&apos;s Uploaded Photo Above &amp; Decide
                                 </p>
                                 <p className="text-[11px] text-amber-900">
-                                  Check 1 (AI) passed ({lot.aiConfidenceScore}%). Now click the green button so the Human Inspector approves this photo!
+                                   Farmer&apos;s uploaded photo/video is sent directly here. Click <strong>Approve Photo</strong> if it matches {lot.cropName}, or <strong>Reject Photo</strong> if it does not!
                                 </p>
                               </div>
                               <div className="flex flex-wrap items-center gap-2">
@@ -1242,21 +1230,21 @@ export default function WhatsAppAndLiveBiddingDemoPage() {
                                   }
                                   className="border-rose-300 text-rose-800 hover:bg-rose-50"
                                 >
-                                  ❌ Reject Photo
+                                  ❌ Reject Photo (Human Inspector)
                                 </Button>
                               </div>
                             </div>
                           ) : null}
 
-                          {/* Stage 3 Action: Farmer Confirmation Before Listing Goes Live */}
+                          {/* Step 2 Action: Farmer Confirmation Before Listing Goes Live */}
                           {isAwaitingFarmerConfirm ? (
                             <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border-2 border-blue-400 bg-blue-50 p-3">
                               <div className="space-y-0.5">
                                 <p className="text-sm font-bold text-blue-950">
-                                  👨‍🌾 CHECK 3 (FARMER FINAL PERMISSION): Put This Crop LIVE Now?
+                                  👨‍🌾 FARMER FINAL PERMISSION: Put This Crop LIVE Now?
                                 </p>
                                 <p className="text-[11px] text-blue-900">
-                                  Both AI ✅ and Human Inspector ✅ approved the photo! Click the button below (or in WhatsApp) to give Farmer Permission to go LIVE.
+                                  The Human Quality Inspector ✅ approved your photo! Click the button below (or in WhatsApp) to give Farmer Permission to go LIVE.
                                 </p>
                               </div>
                               <div className="flex flex-wrap items-center gap-2">

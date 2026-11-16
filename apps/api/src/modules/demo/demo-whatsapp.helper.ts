@@ -153,19 +153,19 @@ export function getMediaSuitabilityGuidance(cropName: string): {
     return {
       recommendedType: 'PHOTO',
       suitabilityNote:
-        'For grains & pulses, a close-up hand photo + 10s pouring video is best so AI and the Human Inspector can see clean grains with no stones.',
+        'For grains & pulses, a close-up hand photo + 10s pouring video is best so the Human Quality Inspector can see clean grains with no stones.',
       aiQualitySummary:
-        'AI Check Passed (97%): Clean Grade-A grains • Uniform size • Dry & ready for sale',
-      confidenceScore: 97,
+        'Uploaded by farmer — verified by Human Quality Inspector.',
+      confidenceScore: 100,
     };
   }
   return {
     recommendedType: 'VIDEO',
     suitabilityNote:
-      'For chilli, onion & vegetables, a 20-second video + 1 close-up photo is best so AI and the Human Inspector can see fresh quality from top to bottom.',
+      'For chilli, onion & vegetables, a 20-second video + 1 close-up photo is best so the Human Quality Inspector can see fresh quality from top to bottom.',
     aiQualitySummary:
-      'AI Check Passed (96%): Fresh Grade-A crop • Good colour & size • No rot or damage seen',
-    confidenceScore: 96,
+      'Uploaded by farmer — verified by Human Quality Inspector.',
+    confidenceScore: 100,
   };
 }
 
@@ -179,8 +179,8 @@ export function buildMissingMediaUploadReply(
       return {
         text:
           `❌ *आपने कोई फोटो या वीडियो अपलोड नहीं किया!*\n\n` +
-          `बिना असली फोटो या वीडियो देखे AI (स्टेज 1) आपकी फसल पास नहीं कर सकता।\n\n` +
-          `👇 *अपने फोन या कंप्यूटर से फोटो/वीडियो चुनने के लिए नीचे दिए गए हरे बटन को दबाएं:*`,
+          `मानव गुणवत्ता निरीक्षक (Human Inspector) द्वारा जांच के लिए कृपया अपने फोन या कंप्यूटर से फसल का असली फोटो या वीडियो अपलोड करें।\n\n` +
+          `👇 *फोटो/वीडियो चुनने के लिए नीचे दिए गए हरे बटन को दबाएं:*`,
         buttons: [
           {
             label:
@@ -197,8 +197,8 @@ export function buildMissingMediaUploadReply(
       return {
         text:
           `❌ *ನೀವು ಯಾವುದೇ ಫೋಟೋ ಅಥವಾ ವಿಡಿಯೋವನ್ನು ಸೇರಿಸಿಲ್ಲ!*\n\n` +
-          `ನಿಜವಾದ ಫೋಟೋ ಅಥವಾ ವಿಡಿಯೋ ನೋಡದೆ AI (ಹಂತ 1) ಒಪ್ಪಿಗೆ ನೀಡುವುದಿಲ್ಲ.\n\n` +
-          `👇 *ನಿಮ್ಮ ಫೋನ್ ಅಥವಾ ಕಂಪ್ಯೂಟರ್‌ನಿಂದ ಫೋಟೋ/ವಿಡಿಯೋ ಆಯ್ಕೆ ಮಾಡಲು ಕೆಳಗಿನ ಬಟನ್ ಒತ್ತಿ:*`,
+          `ಮಾನವ ಅಧಿಕಾರಿ (Human Inspector) ಪರಿಶೀಲನೆಗಾಗಿ ದಯವಿಟ್ಟು ನಿಮ್ಮ ಫೋನ್ ಅಥವಾ ಕಂಪ್ಯೂಟರ್‌ನಿಂದ ಫೋಟೋ/ವಿಡಿಯೋ ಆಯ್ಕೆಮಾಡಿ.\n\n` +
+          `👇 *ಕೆಳಗಿನ ಬಟನ್ ಒತ್ತಿ ಫೋಟೋ/ವಿಡಿಯೋ ಸೇರಿಸಿ:*`,
         buttons: [
           {
             label: '📷 ಫೋಟೋ + ವಿಡಿಯೋ ಆಯ್ಕೆಮಾಡಿ (ಅತ್ಯುತ್ತಮ)',
@@ -212,8 +212,8 @@ export function buildMissingMediaUploadReply(
       return {
         text:
           `❌ *No Photo or Video Was Uploaded!*\n\n` +
-          `Stage 1 (AI Check) *cannot approve* your crop until you actually attach a photo or video from your phone/computer.\n\n` +
-          `👇 *Tap one of the buttons below to pick a real photo or video from your device:*`,
+          `Please attach a real photo or video from your phone/computer so the *Human Quality Inspector* can inspect and verify your crop before listing.\n\n` +
+          `👇 *Tap one of the buttons below to pick a photo or video from your device:*`,
         buttons: [
           {
             label:
@@ -242,9 +242,8 @@ export function buildAiRejectedMediaReply(
     case 'hi':
       return {
         text:
-          `🚫 *चेक 1 फेल — AI ने यह फोटो/वीडियो अस्वीकार कर दिया!*\n\n` +
+          `🚫 *मानव अधिकारी (Human Inspector) ने यह फोटो/वीडियो अस्वीकार कर दिया!*\n\n` +
           `• आपकी चुनी हुई फसल: *${params.cropName}*\n` +
-          `• फोटो में क्या दिखा: *${params.detectedItem}*\n` +
           `• कारण: ${params.rejectionReason}\n\n` +
           `👇 *कृपया "${params.cropName}" का असली फोटो या वीडियो अपलोड करें:*`,
         buttons: [
@@ -258,9 +257,8 @@ export function buildAiRejectedMediaReply(
     case 'kn':
       return {
         text:
-          `🚫 *ಚೆಕ್ 1 ವಿಫಲವಾಗಿದೆ — AI ಈ ಫೋಟೋವನ್ನು ತಿರಸ್ಕರಿಸಿದೆ!*\n\n` +
+          `🚫 *ಮಾನವ ಅಧಿಕಾರಿ (Human Inspector) ಈ ಫೋಟೋವನ್ನು ತಿರಸ್ಕರಿಸಿದ್ದಾರೆ!*\n\n` +
           `• ಆಯ್ಕೆ ಮಾಡಿದ ಬೆಳೆ: *${params.cropName}*\n` +
-          `• ಫೋಟೋದಲ್ಲಿ ಕಂಡಿದ್ದು: *${params.detectedItem}*\n` +
           `• ಕಾರಣ: ${params.rejectionReason}\n\n` +
           `👇 *ದಯವಿಟ್ಟು "${params.cropName}" ಬೆಳೆಯ ನಿಜವಾದ ಫೋಟೋ/ವಿಡಿಯೋ ಸೇರಿಸಿ:*`,
         buttons: [
@@ -274,11 +272,10 @@ export function buildAiRejectedMediaReply(
     default:
       return {
         text:
-          `🚫 *Check 1 Failed — Photo Rejected*\n\n` +
+          `🚫 *Human Quality Inspector Rejected the Uploaded Photo/Video*\n\n` +
           `• *Crop Selected:* ${params.cropName}\n` +
-          `• *Detected in Photo:* ${params.detectedItem}\n\n` +
-          `*Why It Failed:*\n${params.rejectionReason}\n\n` +
-          `👇 *Please upload a real photo or video of ${params.cropName}:*`,
+          `• *Inspector Note:* ${params.rejectionReason}\n\n` +
+          `👇 *Please upload a clear photo or video of ${params.cropName}:*`,
         buttons: [
           {
             label:
@@ -503,7 +500,7 @@ export function buildAskMediaReply(
     case 'hi':
       return {
         text:
-          `📸🎥 *कदम 5/5 — अपनी फसल का असली फोटो या वीडियो अपलोड करें*\n` +
+          `📸🎥 *कदम 5/5 — मानव अधिकारी (Human Inspector) जांच के लिए अपनी फसल का फोटो या वीडियो अपलोड करें*\n` +
           `• बोली का समय: ${durationHours} घंटे\n\n` +
           `${recBadge}\n` +
           `${guidance.suitabilityNote}\n\n` +
@@ -523,7 +520,7 @@ export function buildAskMediaReply(
     case 'kn':
       return {
         text:
-          `📸🎥 *ಹಂತ 5/5 — ನಿಮ್ಮ ಬೆಳೆಯ ನಿಜವಾದ ಫೋಟೋ ಅಥವಾ ವಿಡಿಯೋ ಸೇರಿಸಿ*\n` +
+          `📸🎥 *ಹಂತ 5/5 — ಮಾನವ ಅಧಿಕಾರಿ (Human Inspector) ಪರಿಶೀಲನೆಗಾಗಿ ನಿಮ್ಮ ಬೆಳೆಯ ಫೋಟೋ ಅಥವಾ ವಿಡಿಯೋ ಸೇರಿಸಿ*\n` +
           `• ಬಿಡ್ಡಿಂಗ್ ಸಮಯ: ${durationHours} ಗಂಟೆಗಳು\n\n` +
           `${recBadge}\n` +
           `${guidance.suitabilityNote}\n\n` +
@@ -540,11 +537,11 @@ export function buildAskMediaReply(
     default:
       return {
         text:
-          `📸🎥 *Step 5/5 — Attach a Real Photo or Video of Your Crop*\n` +
+          `📸🎥 *Step 5/5 — Attach a Photo or Video for Human Inspector Verification*\n` +
           `• Bidding Timer Set: *${durationHours} Hours*\n\n` +
           `${recBadge}\n` +
           `_${guidance.suitabilityNote}_\n\n` +
-          `⚠️ *Important:* Stage 1 AI will NOT approve unless you attach a photo or video file. Tap a button below to choose a file from your phone or computer:`,
+          `⚠️ *Important:* Please attach a photo or video file from your phone or computer so the *Human Quality Inspector* can inspect and verify your crop:`,
         buttons: [
           {
             label:
@@ -578,46 +575,58 @@ export function buildAiVerifiedPendingHumanReply(
     case 'hi':
       return {
         text:
-          `✅ *चेक 1 पूरा — AI ने आपका फोटो/वीडियो जांच लिया है (${params.aiConfidenceScore}% पास)*\n` +
-          `• फसल: ${params.cropName} (${qtyText} kg)\n` +
-          `• AI रिपोर्ट: ${params.aiQualitySummary}\n\n` +
-          `⏳ *अब चेक 2 बाकी है — मानव अधिकारी (Human Inspector) की जांच*\n` +
-          `अब एक मानव अधिकारी आपका अपलोड किया हुआ फोटो/वीडियो देखेंगे और उसे पास करेंगे।\n\n` +
-          `👇 *मानव अधिकारी के रूप में पास करने के लिए नीचे (या दाईं तरफ पीले बॉक्स में) बटन दबाएं:*`,
+          `📸 *फोटो/वीडियो प्राप्त हुआ — मानव अधिकारी (Human Inspector) जांच के लिए भेजा गया*\n` +
+          `• फसल: *${params.cropName}* (${qtyText} kg @ ₹${params.reservePricePerKg}/kg)\n` +
+          `• बोली का समय: *${params.biddingDurationHours} घंटे*\n\n` +
+          `⏳ *कदम 1 — मानव अधिकारी (Human Inspector) की जांच बाकी है:*\n` +
+          `आपका अपलोड किया हुआ फोटो/वीडियो सीधे मानव गुणवत्ता अधिकारी को भेज दिया गया है। दाईं तरफ (या नीचे बटन दबाकर) मानव अधिकारी के रूप में फोटो पास या रिजेक्ट करें:`,
         buttons: [
           {
-            label: '👩‍🔬 चेक 2: मानव अधिकारी के रूप में फोटो/वीडियो पास करें',
+            label: '👩‍🔬 मानव अधिकारी के रूप में फोटो/वीडियो पास (Approve) करें',
             action: `HUMAN_VERIFY_LOT:${params.listingId}`,
+          },
+          {
+            label: '❌ मानव अधिकारी के रूप में फोटो रिजेक्ट (Reject) करें',
+            action: `HUMAN_REJECT_LOT:${params.listingId}`,
           },
         ],
       };
     case 'kn':
       return {
         text:
-          `✅ *ಚೆಕ್ 1 ಪೂರ್ಣ — AI ನಿಮ್ಮ ಫೋಟೋ/ವಿಡಿಯೋ ಪರಿಶೀಲಿಸಿದೆ (${params.aiConfidenceScore}% ಪಾಸ್)*\n` +
-          `• ಬೆಳೆ: ${params.cropName} (${qtyText} kg)\n` +
-          `• AI ವರದಿ: ${params.aiQualitySummary}\n\n` +
-          `⏳ *ಈಗ ಚೆಕ್ 2 ಬಾಕಿಯಿದೆ — ಮಾನವ ಅಧಿಕಾರಿ (Human Inspector) ಪರಿಶೀಲನೆ*\n` +
-          `ಮಾನವ ಅಧಿಕಾರಿ ನಿಮ್ಮ ಫೋಟೋ ನೋಡಿ ಒಪ್ಪಿಗೆ ನೀಡಬೇಕು. ಕೆಳಗಿನ ಬಟನ್ ಒತ್ತಿ:`,
+          `📸 *ಫೋಟೋ/ವಿಡಿಯೋ ಸ್ವೀಕರಿಸಲಾಗಿದೆ — ಮಾನವ ಅಧಿಕಾರಿ (Human Inspector) ಪರಿಶೀಲನೆಗೆ ಕಳುಹಿಸಲಾಗಿದೆ*\n` +
+          `• ಬೆಳೆ: *${params.cropName}* (${qtyText} kg @ ₹${params.reservePricePerKg}/kg)\n` +
+          `• ಬಿಡ್ಡಿಂಗ್ ಸಮಯ: *${params.biddingDurationHours} ಗಂಟೆಗಳು*\n\n` +
+          `⏳ *ಹಂತ 1 — ಮಾನವ ಅಧಿಕಾರಿ ಪರಿಶೀಲನೆ ಬಾಕಿಯಿದೆ:*\n` +
+          `ನಿಮ್ಮ ಫೋಟೋವನ್ನು ನೇರವಾಗಿ ಮಾನವ ಅಧಿಕಾರಿಗೆ ಕಳುಹಿಸಲಾಗಿದೆ. ಒಪ್ಪಿಗೆ ನೀಡಲು ಅಥವಾ ತಿರಸ್ಕರಿಸಲು ಕೆಳಗಿನ ಬಟನ್ ಒತ್ತಿ:`,
         buttons: [
           {
-            label: '👩‍🔬 ಚೆಕ್ 2: ಮಾನವ ಅಧಿಕಾರಿಯಾಗಿ ಈಗಲೇ ಒಪ್ಪಿಗೆ ನೀಡಿ',
+            label: '👩‍🔬 ಮಾನವ ಅಧಿಕಾರಿಯಾಗಿ ಫೋಟೋ ಒಪ್ಪಿಗೆ ನೀಡಿ (Approve)',
             action: `HUMAN_VERIFY_LOT:${params.listingId}`,
+          },
+          {
+            label: '❌ ಮಾನವ ಅಧಿಕಾರಿಯಾಗಿ ಫೋಟೋ ತಿರಸ್ಕರಿಸಿ (Reject)',
+            action: `HUMAN_REJECT_LOT:${params.listingId}`,
           },
         ],
       };
     default:
       return {
         text:
-          `✅ *Check 1 Passed — Crop Photo Approved (${params.aiConfidenceScore}%)*\n` +
-          `• *Crop:* ${params.cropName} (${qtyText} kg)\n\n` +
-          `*Why It Passed:*\n${params.aiQualitySummary}\n\n` +
-          `⏳ *Next Step (Check 2) — Human Inspector Verification:*\n` +
-          `👇 *Click the button below (or the yellow box on the right) for the Human Inspector to approve your photo:*`,
+          `📸 *Photo/Video Uploaded — Sent Directly to Human Quality Inspector*\n` +
+          `• *Crop:* ${params.cropName} (${qtyText} kg @ ₹${params.reservePricePerKg}/kg)\n` +
+          `• *Bidding Timer:* ${params.biddingDurationHours} Hours\n\n` +
+          `⏳ *Step 1 — Human Inspector Verification Required:*\n` +
+          `Your uploaded photo/video has been sent directly to the *Human Quality Inspector* for visual review.\n\n` +
+          `👇 *Look at the uploaded photo on the right (or use the buttons below) for the Human Inspector to Approve or Reject this photo:*`,
         buttons: [
           {
-            label: '👩‍🔬 Check 2: Approve Photo as Human Inspector Now',
+            label: '👩‍🔬 Approve Photo as Human Inspector',
             action: `HUMAN_VERIFY_LOT:${params.listingId}`,
+          },
+          {
+            label: '❌ Reject Photo as Human Inspector (Ask for New Photo)',
+            action: `HUMAN_REJECT_LOT:${params.listingId}`,
           },
         ],
       };
@@ -641,8 +650,8 @@ export function buildAskFarmerPublishConfirmationReply(
     case 'hi':
       return {
         text:
-          `🎉 *चेक 1 (AI) और चेक 2 (मानव अधिकारी) दोनों पास हो गए!*\n\n` +
-          `📋 *चेक 3 — किसान की अंतिम अनुमति:*\n` +
+          `🎉 *मानव अधिकारी (Human Inspector) ने आपका फोटो/वीडियो पास कर दिया है!*\n\n` +
+          `📋 *अंतिम कदम — किसान की अनुमति:*\n` +
           `• फसल: *${params.cropName}* (${qtyText} kg)\n` +
           `• न्यूनतम दाम: *₹${params.reservePricePerKg}/kg*\n` +
           `• बोली का समय: *${params.biddingDurationHours} घंटे*\n\n` +
@@ -661,8 +670,8 @@ export function buildAskFarmerPublishConfirmationReply(
     case 'kn':
       return {
         text:
-          `🎉 *ಚೆಕ್ 1 (AI) ಮತ್ತು ಚೆಕ್ 2 (ಮಾನವ ಅಧಿಕಾರಿ) ಎರಡೂ ಪಾಸ್ ಆಗಿವೆ!*\n\n` +
-          `📋 *ಚೆಕ್ 3 — ರೈತರ ಅಂತಿಮ ಒಪ್ಪಿಗೆ:*\n` +
+          `🎉 *ಮಾನವ ಅಧಿಕಾರಿ (Human Inspector) ನಿಮ್ಮ ಫೋಟೋ/ವಿಡಿಯೋವನ್ನು ಒಪ್ಪಿದ್ದಾರೆ!*\n\n` +
+          `📋 *ಅಂತಿಮ ಹಂತ — ರೈತರ ಒಪ್ಪಿಗೆ:*\n` +
           `• ಬೆಳೆ: *${params.cropName}* (${qtyText} kg)\n` +
           `• ಕನಿಷ್ಠ ಬೆಲೆ: *₹${params.reservePricePerKg}/kg*\n` +
           `• ಬಿಡ್ಡಿಂಗ್ ಸಮಯ: *${params.biddingDurationHours} ಗಂಟೆಗಳು*\n\n` +
@@ -681,8 +690,8 @@ export function buildAskFarmerPublishConfirmationReply(
     default:
       return {
         text:
-          `🎉 *Check 2 Done! Both AI and Human Inspector Approved Your Photo!*\n\n` +
-          `📋 *Final Step (Check 3) — Farmer Permission Before Going Live:*\n` +
+          `🎉 *Human Quality Inspector Approved Your Crop Photo/Video!*\n\n` +
+          `📋 *Final Step — Farmer Permission Before Going Live:*\n` +
           `• Crop: *${params.cropName}* (${qtyText} kg)\n` +
           `• Your Minimum Price: *₹${params.reservePricePerKg}/kg*\n` +
           `• Bidding Time: *${params.biddingDurationHours} Hours* (You can stop anytime)\n` +
@@ -712,7 +721,7 @@ export function buildListingCreatedReply(
 ): { text: string; buttons: WhatsAppActionButton[] } {
   const qtyText = qtyKg.toLocaleString('en-IN');
   const buttons: WhatsAppActionButton[] = [
-    { label: '📊 View Anonymous Bids & AI Best Choice', action: 'CHECK_BIDS' },
+    { label: '📊 View Anonymous Bids & Best Net Payout', action: 'CHECK_BIDS' },
   ];
   if (listingId) {
     buttons.push({
@@ -728,8 +737,8 @@ export function buildListingCreatedReply(
           `🟢 *किसान की पुष्टि के बाद आपका लॉट अब लाइव है!*\n` +
           `• फसल: ${cropName} (${qtyText} kg)\n` +
           `• आरक्षित मूल्य: ₹${reservePerKg}/kg\n` +
-          `• बोली समय सीमा: ${biddingDurationHours} घंटे (AI + मानव सत्यापित ✅)\n\n` +
-          `आप किसी भी समय गुप्त खरीदारों की बोलियां देख सकते हैं, AI द्वारा सुझाया गया सर्वोत्तम विकल्प चुन सकते हैं, या समय से पहले बोली बंद करके कहीं और बेच सकते हैं।`,
+          `• बोली समय सीमा: ${biddingDurationHours} घंटे (मानव अधिकारी सत्यापित ✅)\n\n` +
+          `आप किसी भी समय गुप्त खरीदारों की बोलियां देख सकते हैं, सबसे अधिक शुद्ध भुगतान वाला विकल्प चुन सकते हैं, या समय से पहले बोली बंद करके कहीं और बेच सकते हैं।`,
         buttons,
       };
     case 'kn':
@@ -738,8 +747,8 @@ export function buildListingCreatedReply(
           `🟢 *ರೈತರ ದೃಢೀಕರಣದ ನಂತರ ನಿಮ್ಮ ಬೆಳೆ ಈಗ ಲೈವ್ ಆಗಿದೆ!*\n` +
           `• ಬೆಳೆ: ${cropName} (${qtyText} kg)\n` +
           `• ಮೀಸಲು ಬೆಲೆ: ₹${reservePerKg}/kg\n` +
-          `• ಬಿಡ್ಡಿಂಗ್ ಸಮಯ: ${biddingDurationHours} ಗಂಟೆಗಳು (AI + ಮಾನವ ಪರಿಶೀಲಿತ ✅)\n\n` +
-          `ನೀವು ಅನಾಮಧೇಯ ಬಿಡ್‌ಗಳನ್ನು ನೋಡಬಹುದು, AI ಶಿಫಾರಸು ಮಾಡಿದ ಅತ್ಯುತ್ತಮ ಆಯ್ಕೆಯನ್ನು ಆರಿಸಬಹುದು ಅಥವಾ ಯಾವಾಗ ಬೇಕಾದರೂ ಬಿಡ್ಡಿಂಗ್ ಮುಚ್ಚಿ ಬೇರೆಡೆ ಮಾರಾಟ ಮಾಡಬಹುದು.`,
+          `• ಬಿಡ್ಡಿಂಗ್ ಸಮಯ: ${biddingDurationHours} ಗಂಟೆಗಳು (ಮಾನವ ಅಧಿಕಾರಿ ಪರಿಶೀಲಿತ ✅)\n\n` +
+          `ನೀವು ಅನಾಮಧೇಯ ಬಿಡ್‌ಗಳನ್ನು ನೋಡಬಹುದು, ಅತ್ಯುತ್ತಮ ಆಯ್ಕೆಯನ್ನು ಆರಿಸಬಹುದು ಅಥವಾ ಯಾವಾಗ ಬೇಕಾದರೂ ಬಿಡ್ಡಿಂಗ್ ಮುಚ್ಚಿ ಬೇರೆಡೆ ಮಾರಾಟ ಮಾಡಬಹುದು.`,
         buttons,
       };
     default:
@@ -748,8 +757,8 @@ export function buildListingCreatedReply(
           `🟢 *Confirmed by Farmer — Your Lot is Now LIVE!*\n` +
           `• Crop: *${cropName}* (${qtyText} kg)\n` +
           `• Protected Reserve: *₹${reservePerKg}/kg*\n` +
-          `• Bidding Timer: *${biddingDurationHours} Hours* (AI + Human Verified ✅)\n\n` +
-          `All bids arrive with *Anonymous Buyer IDs* (buyer names hidden) + *AI Net-Payout Recommendations* after all transport & fee costs. You can close bidding early at any time to pick one buyer or choose *No One* to sell elsewhere.`,
+          `• Bidding Timer: *${biddingDurationHours} Hours* (Human Inspector Verified ✅)\n\n` +
+          `All bids arrive with *Anonymous Buyer IDs* (buyer names hidden) + *Net-Payout Best-Choice Comparison* after all transport & fee costs. You can close bidding early at any time to pick one buyer or choose *No One* to sell elsewhere.`,
         buttons,
       };
   }
