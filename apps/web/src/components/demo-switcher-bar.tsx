@@ -17,6 +17,21 @@ const PERSONA_BUTTONS: Array<{
   sublabel: string;
 }> = [
   {
+    persona: 'FARMER_VERIFIED',
+    label: 'Basavaraj Patil (Farmer)',
+    sublabel: 'Web + WhatsApp • Haveri',
+  },
+  {
+    persona: 'BUYER_VERIFIED',
+    label: 'Punjab Agro (Verified Buyer)',
+    sublabel: 'Eligible • Ludhiana',
+  },
+  {
+    persona: 'VERIFICATION_OFFICER',
+    label: 'Anita Deshmukh (Inspector)',
+    sublabel: 'Crop + KYC Queue',
+  },
+  {
     persona: 'BUYER_DRAFT',
     label: 'Ramesh Traders (Draft)',
     sublabel: 'Individual • Nashik',
@@ -26,45 +41,36 @@ const PERSONA_BUTTONS: Array<{
     label: 'Sahyadri Fresh (Pending KYC)',
     sublabel: 'Organisation • Bengaluru',
   },
-  {
-    persona: 'BUYER_MORE_INFO',
-    label: 'Venkat Traders (Action Req.)',
-    sublabel: 'Individual • Guntur',
-  },
-  {
-    persona: 'VERIFICATION_OFFICER',
-    label: 'Verification Officer',
-    sublabel: 'officer@agri-market.in',
-  },
-  {
-    persona: 'BUYER_VERIFIED',
-    label: 'Punjab Agro (Verified)',
-    sublabel: 'Eligible • Ludhiana',
-  },
 ];
 
 const STAGE_PILLS = [
   {
-    id: 'stage-onboarding',
-    label: '1. Buyer Onboarding',
-    href: '/onboarding/buyer',
-    defaultPersona: 'BUYER_DRAFT' as DemoPersonaKey,
-  },
-  {
-    id: 'stage-profile',
-    label: '2. Buyer Profile & KYC Status',
-    href: '/profile/buyer',
-    defaultPersona: 'BUYER_PENDING_KYC' as DemoPersonaKey,
+    id: 'stage-login',
+    label: '1. Buyer & Inspector Login',
+    href: '/login',
+    defaultPersona: null,
   },
   {
     id: 'stage-officer',
-    label: '3. Verification Officer Queue',
-    href: '/admin/verification',
+    label: '2. Human Inspector, KYC & Real WhatsApp',
+    href: '/inspector',
     defaultPersona: 'VERIFICATION_OFFICER' as DemoPersonaKey,
   },
   {
+    id: 'stage-buyer',
+    label: '3. Verified Buyer Marketplace',
+    href: '/buyer',
+    defaultPersona: 'BUYER_VERIFIED' as DemoPersonaKey,
+  },
+  {
+    id: 'stage-farmer',
+    label: '4. Farmer WhatsApp Onboarding',
+    href: '/farmer',
+    defaultPersona: null,
+  },
+  {
     id: 'stage-whatsapp',
-    label: '4. WhatsApp Farmer & Live Auction',
+    label: '5. Demo Simulator',
     href: '/demo/whatsapp',
     defaultPersona: null,
   },
@@ -162,9 +168,9 @@ export function DemoSwitcherBar() {
       return;
     }
 
-    // Preserve submitted buyer persona when inspecting Profile & KYC status after officer review
+    // Preserve submitted buyer persona when inspecting Buyer portal after officer review
     const preserveSubmittedBuyer =
-      stage.href === '/profile/buyer' &&
+      stage.href === '/buyer' &&
       (activePersona === 'BUYER_PENDING_KYC' ||
         activePersona === 'BUYER_MORE_INFO' ||
         activePersona === 'BUYER_VERIFIED');

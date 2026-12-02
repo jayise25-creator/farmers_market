@@ -1,0 +1,147 @@
+import {
+  AiService,
+  deterministicExtractFromText,
+} from '../../src/modules/ai/ai.service';
+
+describe('AiService advisory crop grading and multilingual extraction', () => {
+  const originalKey = process.env.GEMINI_API_KEY;
+  const originalFetch = global.fetch;
+
+  const mockPrisma = {
+    aiCropAnalysis: {
+      create: jest.fn().mockResolvedValue({ id: 'analysis-1' }),
+    },
+  };
+
+  afterEach(() => {
+    if (originalKey === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = originalKey;
+    global.fetch = originalFetch;
+    jest.clearAllMocks();
+  });
+
+  it('extracts crop, quintal->kg quantity, reserve price, and hours across English, Hindi, and Kannada', () => {
+    const en = deterministicExtractFromText(
+      'I have 15 quintal Byadgi chilli at ₹185/kg for 6 hours',
+    );
+    expect(en).toMatchObject({
+      cropName: 'Byadgi Dry Red Chilli (Grade A)',
+      quantityKg: 1500,
+      reservePricePerKg: 185,
+      biddingDurationHours: 6,
+    });
+
+    const hi = deterministicExtractFromText(
+      'मेरे पास 1200 किलो नासिक प्याज है भाव 35 रुपये 12 घंटे',
+    );
+    expect(hi).toMatchObject({
+      cropName: 'Nashik Red Onion (55mm+ Export)',
+      quantityKg: 1200,
+      reservePricePerKg: 35,
+      biddingDurationHours: 12,
+      detectedLocale: 'hi',
+    });
+
+    const kn = deterministicExtractFromText(
+      'ನನ್ನ ಬಳಿ 20 ಕ್ವಿಂಟಾಲ್ ತೊಗರಿ ಬೇಳೆ ಇದೆ ಬೆಲೆ 98 ರೂ 24 ಗಂಟೆ',
+    );
+    expect(kn).toMatchObject({
+      cropName: 'GI Kalaburagi Tur Dal',
+      quantityKg: 2000,
+      reservePricePerKg: 98,
+      biddingDurationHours: 24,
+      detectedLocale: 'kn',
+    });
+  });
+
+  it('flags high-confidence non-crop photo (e.g. pizza) with REQUEST_REUPLOAD and explanation', async () => {
+    process.env.GEMINI_API_KEY = 'test-live-gemini-key-12345';
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        steps: [
+          {
+            type: 'model_output',
+            content: [
+              {
+                type: 'text',
+                text: JSON.stringify({
+                  detectedCrop: 'Cooked Pizza on a Plate',
+                  matchesSelectedCrop: false,
+                  grade: 'UNGRADED',
+                  issues: ['Cooked restaurant meal, not raw agricultural produce'],
+                  confidence: 96,
+                  explanation:
+                    'This photo shows a cooked pizza on a dark table rather than raw harvested Byadgi Dry Red Chilli. Please send a clear photo of your raw chilli harvest.',
+                }),
+              },
+            ],
+          },
+        ],
+      }),
+    }) as unknown as typeof fetch;
+
+    const ai = new AiService(mockPrisma as never);
+    const res = await ai.analyzeCropPhoto({
+      cropName: 'Byadgi Dry Red Chilli (Grade A)',
+      mediaBase64: 'data:image/jpeg;base64,aGVsbG8=',
+      mediaMimeType: 'image/jpeg',
+    });
+
+    expect(res.autoAction).toBe('REQUEST_REUPLOAD');
+    expect(res.matchesSelectedCrop).toBe(false);
+    expect(res.detectedCrop).toBe('Cooked Pizza on a Plate');
+    expect(res.explanation).toContain('cooked pizza');
+  });
+
+  it('forwards matching crop photo to Human Inspector with suggested grade (never auto-approves)', async () => {
+    process.env.GEMINI_API_KEY = 'test-live-gemini-key-12345';
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        steps: [
+          {
+            type: 'model_output',
+            content: [
+              {
+                type: 'text',
+                text: JSON.stringify({
+                  detectedCrop: 'Byadgi Dry Red Chilli Pods',
+                  matchesSelectedCrop: true,
+                  grade: 'A',
+                  issues: [],
+                  confidence: 95,
+                  explanation:
+                    'Uniform deep-red wrinkled Byadgi chilli pods with clean dry stems. Suggested Grade A for Human Inspector review.',
+                }),
+              },
+            ],
+          },
+        ],
+      }),
+    }) as unknown as typeof fetch;
+
+    const ai = new AiService(mockPrisma as never);
+    const res = await ai.analyzeCropPhoto({
+      cropName: 'Byadgi Dry Red Chilli (Grade A)',
+      mediaBase64: 'data:image/jpeg;base64,aGVsbG8=',
+      mediaMimeType: 'image/jpeg',
+    });
+
+    expect(res.autoAction).toBe('FORWARD_TO_INSPECTOR');
+    expect(res.grade).toBe('A');
+    expect(res.confidence).toBe(95);
+  });
+
+  it('safely forwards to Human Inspector when Gemini times out or key is absent', async () => {
+    delete process.env.GEMINI_API_KEY;
+    const ai = new AiService(mockPrisma as never);
+    const res = await ai.analyzeCropPhoto({
+      cropName: 'Nashik Red Onion',
+      mediaBase64: 'data:image/jpeg;base64,aGVsbG8=',
+    });
+
+    expect(res.autoAction).toBe('FORWARD_TO_INSPECTOR');
+    expect(res.matchesSelectedCrop).toBeNull();
+  });
+});

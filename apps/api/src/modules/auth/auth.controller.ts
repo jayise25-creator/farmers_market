@@ -1,14 +1,29 @@
-import { Body, Controller, Delete, Get, Headers, HttpCode, HttpStatus, NotFoundException, Param, Post, Req, UnauthorizedException, UseGuards } from '@nestjs/common';
-import { IsEnum, IsOptional, IsString, Length, Matches } from 'class-validator';
+import { Body, Controller, Delete, Get, Headers, HttpCode, HttpStatus, NotFoundException, Param, Patch, Post, Req, UnauthorizedException, UseGuards } from '@nestjs/common';
+import { IsEnum, IsIn, IsOptional, IsString, Length, Matches, MaxLength } from 'class-validator';
 import { OtpPurpose } from '@prisma/client';
 import { AuthService } from './auth.service';
 import { AuthGuard } from './auth.guard';
 import { AuthRequest } from './auth.types';
-import { ConsoleDevOtpDeliveryAdapter, TestOtpCaptureAdapter } from './otp-delivery.adapters';
+import {
+  ConsoleDevOtpDeliveryAdapter,
+  TestOtpCaptureAdapter,
+  WhatsAppAndPilotOtpDeliveryAdapter,
+} from './otp-delivery.adapters';
 
 class RequestOtpDto { @IsString() @Matches(/^\+[1-9]\d{7,14}$/) phoneNumber!: string; @IsEnum(OtpPurpose) purpose!: OtpPurpose; }
-class VerifyOtpDto { @IsString() challengeId!: string; @IsString() @Length(6, 6) code!: string; @IsString() @Matches(/^\+[1-9]\d{7,14}$/) phoneNumber!: string; @IsOptional() @IsEnum(['FARMER', 'BUYER'] as const) registrationRole?: 'FARMER' | 'BUYER'; }
+class VerifyOtpDto {
+  @IsString() challengeId!: string;
+  @IsString() @Length(6, 6) code!: string;
+  @IsString() @Matches(/^\+[1-9]\d{7,14}$/) phoneNumber!: string;
+  @IsOptional() @IsEnum(['FARMER', 'BUYER', 'VERIFICATION_OFFICER'] as const) registrationRole?: 'FARMER' | 'BUYER' | 'VERIFICATION_OFFICER';
+  @IsOptional() @IsString() @MaxLength(160) displayName?: string;
+}
 class RefreshDto { @IsString() refreshToken!: string; }
+class UpdateMeDto {
+  @IsOptional() @IsString() @MaxLength(160) displayName?: string;
+  @IsOptional() @IsIn(['en', 'hi', 'kn']) preferredLocale?: 'en' | 'hi' | 'kn';
+  @IsOptional() @IsString() @MaxLength(200) location?: string;
+}
 
 @Controller('auth')
 export class AuthController {
@@ -16,6 +31,7 @@ export class AuthController {
     private readonly auth: AuthService,
     private readonly testOtpAdapter: TestOtpCaptureAdapter,
     private readonly consoleOtpAdapter: ConsoleDevOtpDeliveryAdapter,
+    private readonly waPilotOtpAdapter: WhatsAppAndPilotOtpDeliveryAdapter,
   ) {}
   @Post('otp/challenges')
   async requestOtp(@Body() body: RequestOtpDto, @Headers('x-forwarded-for') forwardedFor: string | undefined, @Headers('user-agent') userAgent: string | undefined, @Req() request: { requestId?: string }): Promise<{ challengeId: string; expiresAt: Date }> {
@@ -32,10 +48,37 @@ export class AuthController {
     }
     return { code };
   }
+  @Get('otp/challenges/:id/pilot-code')
+  getPilotOtpCode(@Param('id') challengeId: string): { code: string; deliveryMode: string } {
+    if (process.env.ENABLE_PILOT_OTP !== 'true') {
+      throw new NotFoundException('Not found.');
+    }
+    const code =
+      this.waPilotOtpAdapter.peekPilotCode(challengeId) ??
+      this.consoleOtpAdapter.peekPilotCode(challengeId);
+    if (!code) {
+      throw new NotFoundException('OTP code not found or expired.');
+    }
+    const waConfigured = Boolean(
+      process.env.WHATSAPP_ACCESS_TOKEN && process.env.WHATSAPP_PHONE_NUMBER_ID,
+    );
+    return {
+      code,
+      deliveryMode: waConfigured ? 'WHATSAPP_AND_PILOT_PREVIEW' : 'PILOT_PREVIEW',
+    };
+  }
   @Post('otp/challenges/:id/verify')
-  async verifyOtp(@Param('id') challengeId: string, @Body() body: VerifyOtpDto, @Headers('user-agent') userAgent: string | undefined, @Req() request: { requestId?: string; ip?: string }): Promise<{ accessToken: string; refreshToken: string; sessionId: string }> {
+  async verifyOtp(@Param('id') challengeId: string, @Body() body: VerifyOtpDto, @Headers('user-agent') userAgent: string | undefined, @Req() request: { requestId?: string; ip?: string }) {
     if (challengeId !== body.challengeId) throw new UnauthorizedException('OTP challenge is invalid.');
     return this.auth.verifyOtp({ ...body, challengeId, metadata: { ip: request.ip, userAgent, requestId: request.requestId } });
+  }
+  @Get('me') @UseGuards(AuthGuard)
+  me(@Req() request: AuthRequest) {
+    return this.auth.getMe(request.auth!.userId);
+  }
+  @Patch('me') @UseGuards(AuthGuard)
+  updateMe(@Req() request: AuthRequest, @Body() body: UpdateMeDto) {
+    return this.auth.updateMe(request.auth!.userId, body);
   }
   @Post('refresh') @HttpCode(HttpStatus.OK)
   async refresh(@Body() body: RefreshDto, @Headers('user-agent') userAgent: string | undefined, @Req() request: { requestId?: string; ip?: string }): Promise<{ accessToken: string; refreshToken: string; sessionId: string }> { return this.auth.refresh(body.refreshToken, { ip: request.ip, userAgent, requestId: request.requestId }); }

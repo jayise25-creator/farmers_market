@@ -17,6 +17,7 @@ import {
 } from '@prisma/client';
 
 export type DemoPersonaKey =
+  | 'FARMER_VERIFIED'
   | 'BUYER_DRAFT'
   | 'BUYER_PENDING_KYC'
   | 'BUYER_MORE_INFO'
@@ -33,6 +34,14 @@ export interface DemoPersonaMeta {
 }
 
 export const DEMO_PERSONAS: Record<DemoPersonaKey, DemoPersonaMeta> = {
+  FARMER_VERIFIED: {
+    key: 'FARMER_VERIFIED',
+    phoneNumber: '+919000000100',
+    email: 'basavaraj.patil@farmer.agri-market.in',
+    displayName: 'Basavaraj Patil',
+    label: 'Farmer (Haveri, Karnataka)',
+    redirectPath: '/farmer',
+  },
   BUYER_DRAFT: {
     key: 'BUYER_DRAFT',
     phoneNumber: '+919000000101',
@@ -61,17 +70,17 @@ export const DEMO_PERSONAS: Record<DemoPersonaKey, DemoPersonaMeta> = {
     key: 'VERIFICATION_OFFICER',
     phoneNumber: '+919000000105',
     email: 'officer@agri-market.in',
-    displayName: 'Anita Deshmukh (Verification Officer)',
-    label: 'Verification Officer Queue',
-    redirectPath: '/admin/verification',
+    displayName: 'Anita Deshmukh (Human Inspector & Coordinator)',
+    label: 'Human Inspector & KYC Queue',
+    redirectPath: '/inspector',
   },
   BUYER_VERIFIED: {
     key: 'BUYER_VERIFIED',
     phoneNumber: '+919000000104',
     email: 'harpreet@punjabagroexports.in',
     displayName: 'Punjab Agro Exports',
-    label: 'Verified Buyer (Approved)',
-    redirectPath: '/profile/buyer',
+    label: 'Verified Buyer (Marketplace)',
+    redirectPath: '/buyer',
   },
 };
 
@@ -199,6 +208,31 @@ export async function seedSystemAndDemoData(prisma: PrismaClient): Promise<void>
           { userId: officerUser.id, roleId: buyerRole.id },
         ],
         skipDuplicates: true,
+      });
+
+      // 0. Farmer Persona (Basavaraj Patil, Haveri, Karnataka)
+      const farmerMeta = DEMO_PERSONAS.FARMER_VERIFIED;
+      const farmerUser = await tx.user.upsert({
+        where: { phoneNumber: farmerMeta.phoneNumber },
+        update: {
+          email: farmerMeta.email,
+          displayName: farmerMeta.displayName,
+          status: 'ACTIVE',
+        },
+        create: {
+          phoneNumber: farmerMeta.phoneNumber,
+          email: farmerMeta.email,
+          displayName: farmerMeta.displayName,
+        },
+      });
+      await tx.userRole.createMany({
+        data: [{ userId: farmerUser.id, roleId: farmerRole.id }],
+        skipDuplicates: true,
+      });
+      await tx.farmerProfile.upsert({
+        where: { userId: farmerUser.id },
+        update: { preferredLocale: 'en', onboardingStatus: 'COMPLETE' },
+        create: { userId: farmerUser.id, preferredLocale: 'en', onboardingStatus: 'COMPLETE' },
       });
 
       // 1. Buyer 1 (Draft State): Individual buyer from Nashik, Maharashtra (Ramesh Traders)
@@ -918,6 +952,111 @@ export async function seedSystemAndDemoData(prisma: PrismaClient): Promise<void>
           },
         ],
       });
+
+      // 7. Seed initial Real Marketplace listings ONLY if MarketListing table is empty (never overwrite real farmer data!)
+      const existingRealCount = await tx.marketListing.count();
+      if (existingRealCount === 0) {
+        const chilliSvg =
+          'data:image/svg+xml;utf8,' +
+          encodeURIComponent(
+            '<svg xmlns="http://www.w3.org/2000/svg" width="480" height="280"><rect width="480" height="280" fill="#3f1010"/><g fill="#c91d1d"><ellipse cx="90" cy="80" rx="45" ry="11" transform="rotate(15 90 80)"/><ellipse cx="190" cy="95" rx="48" ry="12" transform="rotate(-12 190 95)"/><ellipse cx="300" cy="75" rx="46" ry="11" transform="rotate(20 300 75)"/><ellipse cx="390" cy="105" rx="44" ry="12" transform="rotate(-18 390 105)"/><ellipse cx="130" cy="155" rx="50" ry="12" transform="rotate(-8 130 155)"/><ellipse cx="250" cy="150" rx="48" ry="13" transform="rotate(14 250 150)"/><ellipse cx="360" cy="165" rx="46" ry="11" transform="rotate(-10 360 165)"/><ellipse cx="180" cy="210" rx="47" ry="12" transform="rotate(9 180 210)"/><ellipse cx="310" cy="215" rx="45" ry="11" transform="rotate(-14 310 215)"/></g><rect x="14" y="232" width="452" height="34" rx="6" fill="rgba(0,0,0,0.7)"/><text x="26" y="254" fill="#fff" font-family="sans-serif" font-size="14" font-weight="bold">Byadgi Dry Red Chilli — Harvest Crate Sample (Haveri)</text></svg>',
+          );
+        const onionSvg =
+          'data:image/svg+xml;utf8,' +
+          encodeURIComponent(
+            '<svg xmlns="http://www.w3.org/2000/svg" width="480" height="280"><rect width="480" height="280" fill="#3a1c2e"/><g fill="#9e2a5b"><circle cx="105" cy="95" r="34"/><circle cx="195" cy="90" r="36"/><circle cx="290" cy="100" r="35"/><circle cx="380" cy="92" r="33"/><circle cx="145" cy="170" r="37"/><circle cx="245" cy="168" r="35"/><circle cx="345" cy="172" r="36"/></g><rect x="14" y="232" width="452" height="34" rx="6" fill="rgba(0,0,0,0.7)"/><text x="26" y="254" fill="#fff" font-family="sans-serif" font-size="14" font-weight="bold">Nashik Red Onion (55mm+) — Pending Inspector Review</text></svg>',
+          );
+
+        const realLiveChilli = await tx.marketListing.create({
+          data: {
+            farmerUserId: farmerUser.id,
+            farmerPhone: farmerMeta.phoneNumber,
+            farmerName: farmerMeta.displayName,
+            location: 'Haveri, Karnataka',
+            sourceChannel: 'WHATSAPP',
+            cropName: 'Byadgi Dry Red Chilli (Grade A)',
+            quantityKg: 1500,
+            reservePricePerKg: 180,
+            biddingDurationHours: 12,
+            biddingEndsAt: new Date(now.getTime() + 10 * 60 * 60 * 1000),
+            mediaType: 'PHOTO',
+            mediaUrl: chilliSvg,
+            mediaMimeType: 'image/svg+xml',
+            status: 'LIVE_FOR_BIDS',
+            aiDetectedCrop: 'Byadgi Dry Red Chilli',
+            aiMatchesSelectedCrop: true,
+            aiGrade: 'A',
+            aiConfidence: 95,
+            aiIssuesJson: JSON.stringify([]),
+            aiExplanation:
+              'Advisory AI analysis detected uniform deep-red Byadgi chilli pods with clean skin wrinkling and no visible mold or discoloration (Suggested Grade A).',
+            aiModel: 'gemini-4-hydrogen',
+            inspectorStatus: 'APPROVED',
+            inspectorUserId: officerUser.id,
+            inspectorName: officerMeta.displayName,
+            inspectorNotes: 'Pods verified clean, dry (<11% moisture), Export Grade A approved.',
+            verifiedGrade: 'Grade A',
+            inspectedAt: new Date(now.getTime() - 45 * 60 * 1000),
+            farmerConfirmedAt: new Date(now.getTime() - 30 * 60 * 1000),
+          },
+        });
+
+        await tx.marketBuyerAlias.create({
+          data: {
+            listingId: realLiveChilli.id,
+            buyerUserId: verifiedUser.id,
+            aliasCode: 'Verified Buyer #B-209',
+            buyerRating: '4.9★ KYC-Verified',
+            distanceKm: 42,
+          },
+        });
+
+        await tx.marketBid.create({
+          data: {
+            listingId: realLiveChilli.id,
+            buyerUserId: verifiedUser.id,
+            aliasCode: 'Verified Buyer #B-209',
+            buyerRating: '4.9★ KYC-Verified',
+            distanceKm: 42,
+            amountPerKg: 186,
+            deliveryMode: 'FARM_GATE_PICKUP',
+            transportCostPerKg: 0,
+            grossAmount: 279000,
+            commissionAmount: 4185,
+            transportDeduction: 0,
+            netFarmerPayout: 274815,
+            netEffectivePerKg: 183.21,
+            status: 'ACTIVE',
+          },
+        });
+
+        await tx.marketListing.create({
+          data: {
+            farmerUserId: farmerUser.id,
+            farmerPhone: farmerMeta.phoneNumber,
+            farmerName: farmerMeta.displayName,
+            location: 'Haveri, Karnataka',
+            sourceChannel: 'WHATSAPP',
+            cropName: 'Nashik Red Onion (55mm+ Export)',
+            quantityKg: 2000,
+            reservePricePerKg: 32,
+            biddingDurationHours: 12,
+            mediaType: 'PHOTO',
+            mediaUrl: onionSvg,
+            mediaMimeType: 'image/svg+xml',
+            status: 'PENDING_INSPECTOR_REVIEW',
+            aiDetectedCrop: 'Nashik Red Onion Bulbs',
+            aiMatchesSelectedCrop: true,
+            aiGrade: 'A',
+            aiConfidence: 93,
+            aiIssuesJson: JSON.stringify(['Minor outer papery skin peeling on 2% of bulbs']),
+            aiExplanation:
+              'Advisory AI analysis identified 55mm+ red onion bulbs with dry outer tunic and no neck rot. Forwarded to Human Quality Inspector for final approval.',
+            aiModel: 'gemini-4-hydrogen',
+            inspectorStatus: 'PENDING',
+          },
+        });
+      }
     },
     { maxWait: 5000, timeout: 15000 },
   );

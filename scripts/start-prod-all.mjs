@@ -17,6 +17,7 @@ const env = {
   API_PORT: process.env.API_PORT || '3001',
   PORT: process.env.PORT || '3000',
   ENABLE_DEMO_MODE: process.env.ENABLE_DEMO_MODE ?? 'true',
+  ENABLE_PILOT_OTP: process.env.ENABLE_PILOT_OTP ?? 'true',
   NEXT_PUBLIC_DEMO_MODE: process.env.NEXT_PUBLIC_DEMO_MODE ?? 'true',
   API_INTERNAL_URL: process.env.API_INTERNAL_URL || 'http://127.0.0.1:3001/api/v1',
   AUTH_JWT_SECRET:

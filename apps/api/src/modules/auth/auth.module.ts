@@ -5,13 +5,18 @@ import { AuthGuard } from './auth.guard';
 import { AuthService } from './auth.service';
 import { PermissionsGuard } from './permissions.guard';
 import { SecurityAuditService } from './security-audit.service';
-import { OTP_DELIVERY_PORT } from './otp-delivery.port';
-import { ConsoleDevOtpDeliveryAdapter, TestOtpCaptureAdapter, UnconfiguredOtpDeliveryAdapter } from './otp-delivery.adapters';
+import { OTP_DELIVERY_PORT, OtpDeliveryPort } from './otp-delivery.port';
+import {
+  ConsoleDevOtpDeliveryAdapter,
+  TestOtpCaptureAdapter,
+  UnconfiguredOtpDeliveryAdapter,
+  WhatsAppAndPilotOtpDeliveryAdapter,
+} from './otp-delivery.adapters';
 
 export function selectOtpDeliveryAdapter(
   test: TestOtpCaptureAdapter,
   consoleDev: ConsoleDevOtpDeliveryAdapter,
-  live: UnconfiguredOtpDeliveryAdapter,
+  live: OtpDeliveryPort,
   env: NodeJS.ProcessEnv = process.env,
 ) {
   if (env.NODE_ENV === 'production') {
@@ -37,14 +42,30 @@ export function selectOtpDeliveryAdapter(
     TestOtpCaptureAdapter,
     ConsoleDevOtpDeliveryAdapter,
     UnconfiguredOtpDeliveryAdapter,
+    WhatsAppAndPilotOtpDeliveryAdapter,
     {
       provide: OTP_DELIVERY_PORT,
       useFactory: (
         test: TestOtpCaptureAdapter,
         consoleDev: ConsoleDevOtpDeliveryAdapter,
-        live: UnconfiguredOtpDeliveryAdapter,
-      ) => selectOtpDeliveryAdapter(test, consoleDev, live),
-      inject: [TestOtpCaptureAdapter, ConsoleDevOtpDeliveryAdapter, UnconfiguredOtpDeliveryAdapter],
+        unconfigured: UnconfiguredOtpDeliveryAdapter,
+        waOrPilot: WhatsAppAndPilotOtpDeliveryAdapter,
+      ) => {
+        const hasLiveOrPilot =
+          Boolean(process.env.WHATSAPP_ACCESS_TOKEN && process.env.WHATSAPP_PHONE_NUMBER_ID) ||
+          process.env.ENABLE_PILOT_OTP === 'true';
+        return selectOtpDeliveryAdapter(
+          test,
+          consoleDev,
+          hasLiveOrPilot ? waOrPilot : unconfigured,
+        );
+      },
+      inject: [
+        TestOtpCaptureAdapter,
+        ConsoleDevOtpDeliveryAdapter,
+        UnconfiguredOtpDeliveryAdapter,
+        WhatsAppAndPilotOtpDeliveryAdapter,
+      ],
     },
   ],
   exports: [
@@ -55,6 +76,7 @@ export function selectOtpDeliveryAdapter(
     SecurityAuditService,
     TestOtpCaptureAdapter,
     ConsoleDevOtpDeliveryAdapter,
+    WhatsAppAndPilotOtpDeliveryAdapter,
   ],
 })
 export class AuthModule {}

@@ -46,6 +46,7 @@ export async function ensureDemoSession(
 }
 
 export type DemoPersonaKey =
+  | 'FARMER_VERIFIED'
   | 'BUYER_DRAFT'
   | 'BUYER_PENDING_KYC'
   | 'BUYER_MORE_INFO'

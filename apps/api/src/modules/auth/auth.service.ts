@@ -29,7 +29,14 @@ export class AuthService {
     return { challengeId: challenge.id, expiresAt: challenge.expiresAt };
   }
 
-  async verifyOtp(input: { challengeId: string; code: string; phoneNumber: string; registrationRole?: 'FARMER' | 'BUYER'; metadata: SessionMetadata }): Promise<TokenPair> {
+  async verifyOtp(input: {
+    challengeId: string;
+    code: string;
+    phoneNumber: string;
+    registrationRole?: 'FARMER' | 'BUYER' | 'VERIFICATION_OFFICER';
+    displayName?: string;
+    metadata: SessionMetadata;
+  }): Promise<TokenPair & { roles: string[]; displayName: string | null; phoneNumber: string }> {
     const normalized = this.crypto.normalizePhone(input.phoneNumber);
     const phoneHash = this.crypto.phoneHash(normalized);
     const challenge = await this.prisma.otpChallenge.findUnique({ where: { id: input.challengeId } });
@@ -41,24 +48,118 @@ export class AuthService {
       await this.audit.record({ action: 'AUTH_OTP_VERIFICATION_FAILED', targetType: 'OtpChallenge', targetId: challenge.id, requestId: input.metadata.requestId, outcome: 'DENIED' });
       throw new UnauthorizedException('OTP is invalid or expired.');
     }
-    const user = await this.prisma.$transaction(async (tx) => {
+    const roleDescriptions: Record<'FARMER' | 'BUYER' | 'VERIFICATION_OFFICER', string> = {
+      FARMER: 'Manage a farmer profile, farms, produce, and sale decisions.',
+      BUYER: 'Discover permitted listings and participate after later eligibility approval.',
+      VERIFICATION_OFFICER: 'Review authorised verification evidence and inspect crop quality.',
+    };
+    const { user, assignedRoles } = await this.prisma.$transaction(async (tx) => {
       let account = await tx.user.findUnique({ where: { phoneNumber: normalized } });
       if (!account && challenge.purpose !== OtpPurpose.REGISTRATION) throw new UnauthorizedException('OTP is invalid or expired.');
+      const roleCode = input.registrationRole ?? 'FARMER';
+      const role = await tx.role.upsert({
+        where: { code: roleCode },
+        update: {},
+        create: { code: roleCode, description: roleDescriptions[roleCode] },
+      });
       if (!account) {
-        const roleCode = input.registrationRole ?? 'FARMER';
-        const role = await tx.role.findUniqueOrThrow({ where: { code: roleCode } });
-        account = await tx.user.create({ data: { phoneNumber: normalized, roles: { create: { roleId: role.id } } } });
-        if (roleCode === 'FARMER') await tx.farmerProfile.create({ data: { userId: account.id } });
-        else await tx.buyerProfile.create({ data: { userId: account.id } });
+        account = await tx.user.create({
+          data: {
+            phoneNumber: normalized,
+            displayName: input.displayName?.trim() || null,
+            roles: { create: { roleId: role.id } },
+          },
+        });
+      } else {
+        if (input.displayName?.trim() && !account.displayName) {
+          account = await tx.user.update({
+            where: { id: account.id },
+            data: { displayName: input.displayName.trim() },
+          });
+        }
+        if (input.registrationRole) {
+          await tx.userRole.upsert({
+            where: { userId_roleId: { userId: account.id, roleId: role.id } },
+            update: {},
+            create: { userId: account.id, roleId: role.id },
+          });
+        }
+      }
+      if (roleCode === 'FARMER') {
+        await tx.farmerProfile.upsert({
+          where: { userId: account.id },
+          update: {},
+          create: { userId: account.id },
+        });
+      } else if (roleCode === 'BUYER') {
+        await tx.buyerProfile.upsert({
+          where: { userId: account.id },
+          update: {},
+          create: { userId: account.id },
+        });
       }
       if (account.status !== 'ACTIVE') throw new ForbiddenException('Account is not active.');
       await tx.otpChallenge.update({ where: { id: challenge.id }, data: { status: OtpChallengeStatus.VERIFIED, verifiedAt: new Date(), userId: account.id } });
       await tx.verificationCase.create({ data: { type: 'MOBILE', status: 'APPROVED', subjectUserId: account.id } });
-      return account;
+      const userRoles = await tx.userRole.findMany({
+        where: { userId: account.id },
+        include: { role: true },
+      });
+      return { user: account, assignedRoles: userRoles.map((ur) => ur.role.code) };
     });
     const tokens = await this.createSession(user, input.metadata);
     await this.audit.record({ actorUserId: user.id, action: 'AUTH_OTP_VERIFIED', targetType: 'User', targetId: user.id, requestId: input.metadata.requestId, outcome: 'SUCCESS' });
-    return tokens;
+    return {
+      ...tokens,
+      roles: assignedRoles,
+      displayName: user.displayName,
+      phoneNumber: user.phoneNumber,
+    };
+  }
+
+  async getMe(userId: string) {
+    const user = await this.prisma.user.findUniqueOrThrow({
+      where: { id: userId },
+      include: {
+        roles: { include: { role: true } },
+        farmerProfile: { include: { farms: { include: { address: true } } } },
+        buyerProfile: true,
+      },
+    });
+    return {
+      id: user.id,
+      phoneNumber: user.phoneNumber,
+      displayName: user.displayName,
+      email: user.email,
+      roles: user.roles.map((r) => r.role.code),
+      farmerProfile: user.farmerProfile,
+      buyerProfile: user.buyerProfile,
+    };
+  }
+
+  async updateMe(
+    userId: string,
+    input: { displayName?: string; preferredLocale?: string; location?: string },
+  ) {
+    const updated = await this.prisma.user.update({
+      where: { id: userId },
+      data: {
+        ...(typeof input.displayName === 'string' && input.displayName.trim()
+          ? { displayName: input.displayName.trim() }
+          : {}),
+      },
+    });
+    if (input.preferredLocale) {
+      await this.prisma.farmerProfile.updateMany({
+        where: { userId },
+        data: { preferredLocale: input.preferredLocale },
+      });
+      await this.prisma.buyerProfile.updateMany({
+        where: { userId },
+        data: { preferredLocale: input.preferredLocale },
+      });
+    }
+    return this.getMe(updated.id);
   }
 
   async refresh(refreshToken: string, metadata: SessionMetadata): Promise<TokenPair> {

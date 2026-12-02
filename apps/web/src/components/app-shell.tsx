@@ -48,7 +48,33 @@ export function AppShell({
             </span>
           </Link>
 
-          <div className="flex items-center gap-2 sm:gap-3">
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2.5">
+            <nav className="hidden items-center gap-1 md:flex" aria-label="Primary portals">
+              <Link
+                href="/buyer"
+                className="rounded-md px-2.5 py-1.5 text-xs font-medium text-[var(--foreground)] hover:bg-[var(--muted)]"
+              >
+                🏢 Buyer Marketplace
+              </Link>
+              <Link
+                href="/inspector"
+                className="rounded-md px-2.5 py-1.5 text-xs font-medium text-[var(--foreground)] hover:bg-[var(--muted)]"
+              >
+                👩‍🔬 Inspector &amp; KYC
+              </Link>
+              <Link
+                href="/farmer"
+                className="rounded-md px-2.5 py-1.5 text-xs font-medium text-[var(--muted-foreground)] hover:bg-[var(--muted)]"
+              >
+                📲 Farmer WhatsApp
+              </Link>
+              <Link
+                href="/login"
+                className="rounded-md border border-[var(--border)] px-2.5 py-1 text-xs font-semibold text-[var(--primary)] hover:bg-[var(--muted)]"
+              >
+                Login
+              </Link>
+            </nav>
             <LocaleSwitcher onLocaleSync={onLocaleSync} />
             {rightSlot}
           </div>

@@ -31,6 +31,7 @@ export function loadWorkspaceEnv(): void {
     process.env.NODE_ENV = 'development';
     process.env.API_PORT ??= '3001';
     process.env.ENABLE_DEV_OTP_CONSOLE ??= 'true';
+    process.env.ENABLE_PILOT_OTP ??= 'true';
     if (!process.env.AUTH_JWT_SECRET || process.env.AUTH_JWT_SECRET.length < 32) {
       process.env.AUTH_JWT_SECRET =
         'dev-only-jwt-secret-minimum-32-chars-farmer-marketplace';

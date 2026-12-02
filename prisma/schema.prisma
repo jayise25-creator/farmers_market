@@ -748,15 +748,184 @@ model WhatsAppConversation {
 }
 
 model WhatsAppMessage {
-  id             String                   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  conversationId String                   @db.Uuid
-  direction      WhatsAppMessageDirection
-  text           String                   @db.VarChar(4000)
-  buttonsJson    String?                  @db.VarChar(2000)
-  createdAt      DateTime                 @default(now()) @db.Timestamptz(6)
-  conversation   WhatsAppConversation     @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  id                String                   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  conversationId    String                   @db.Uuid
+  direction         WhatsAppMessageDirection
+  providerMessageId String?                  @unique @db.VarChar(160)
+  messageType       String                   @default("TEXT") @db.VarChar(32)
+  mediaMimeType     String?                  @db.VarChar(128)
+  deliveryStatus    String?                  @db.VarChar(32)
+  text              String                   @db.VarChar(4000)
+  buttonsJson       String?                  @db.VarChar(2000)
+  createdAt         DateTime                 @default(now()) @db.Timestamptz(6)
+  conversation      WhatsAppConversation     @relation(fields: [conversationId], references: [id], onDelete: Cascade)
 
   @@index([conversationId, createdAt])
+}
+
+enum MarketChannel {
+  WEB
+  WHATSAPP
+}
+
+enum MarketListingStatus {
+  PENDING_INSPECTOR_REVIEW
+  INSPECTOR_REJECTED
+  AWAITING_FARMER_CONFIRMATION
+  LIVE_FOR_BIDS
+  SOLD
+  WITHDRAWN_SELL_ELSEWHERE
+  EXPIRED
+}
+
+enum DeliveryMode {
+  FARM_GATE_PICKUP
+  HUB_DELIVERY
+}
+
+model MarketListingDraft {
+  id                   String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  farmerUserId         String?       @db.Uuid
+  phoneNumber          String        @unique @db.VarChar(32)
+  farmerName           String        @default("Farmer") @db.VarChar(160)
+  location             String        @default("Karnataka") @db.VarChar(200)
+  preferredLocale      String        @default("en") @db.VarChar(10)
+  channel              MarketChannel @default(WHATSAPP)
+  step                 String        @default("ASK_CROP") @db.VarChar(40)
+  cropName             String?       @db.VarChar(160)
+  quantityKg           Int?
+  reservePricePerKg    Int?
+  biddingDurationHours Int?
+  mediaType            String?       @db.VarChar(32)
+  mediaUrl             String?       @db.Text
+  mediaMimeType        String?       @db.VarChar(128)
+  pendingListingId     String?       @db.Uuid
+  createdAt            DateTime      @default(now()) @db.Timestamptz(6)
+  updatedAt            DateTime      @updatedAt @db.Timestamptz(6)
+
+  @@index([farmerUserId])
+}
+
+model MarketListing {
+  id                     String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  farmerUserId           String?             @db.Uuid
+  farmerPhone            String              @db.VarChar(32)
+  farmerName             String              @db.VarChar(160)
+  location               String              @db.VarChar(200)
+  sourceChannel          MarketChannel       @default(WEB)
+  cropName               String              @db.VarChar(160)
+  quantityKg             Int
+  reservePricePerKg      Int
+  biddingDurationHours   Int                 @default(12)
+  biddingEndsAt          DateTime?           @db.Timestamptz(6)
+  mediaType              String              @default("PHOTO") @db.VarChar(32)
+  mediaUrl               String              @db.Text
+  mediaMimeType          String              @default("image/jpeg") @db.VarChar(128)
+  status                 MarketListingStatus @default(PENDING_INSPECTOR_REVIEW)
+  aiDetectedCrop         String?             @db.VarChar(160)
+  aiMatchesSelectedCrop  Boolean?
+  aiGrade                String?             @db.VarChar(32)
+  aiConfidence           Int?
+  aiIssuesJson           String?             @db.VarChar(2000)
+  aiExplanation          String?             @db.VarChar(2000)
+  aiModel                String?             @db.VarChar(80)
+  inspectorStatus        String              @default("PENDING") @db.VarChar(32)
+  inspectorUserId        String?             @db.Uuid
+  inspectorName          String?             @db.VarChar(160)
+  inspectorNotes         String?             @db.VarChar(2000)
+  verifiedGrade          String?             @db.VarChar(32)
+  inspectedAt            DateTime?           @db.Timestamptz(6)
+  farmerConfirmedAt      DateTime?           @db.Timestamptz(6)
+  closedReason           String?             @db.VarChar(64)
+  acceptedBidId          String?             @db.Uuid
+  acceptedAliasCode      String?             @db.VarChar(64)
+  createdAt              DateTime            @default(now()) @db.Timestamptz(6)
+  updatedAt              DateTime            @updatedAt @db.Timestamptz(6)
+  bids                   MarketBid[]
+  aliases                MarketBuyerAlias[]
+  order                  MarketOrder?
+  aiAnalyses             AiCropAnalysis[]
+
+  @@index([status, createdAt])
+  @@index([farmerPhone, createdAt])
+  @@index([farmerUserId, createdAt])
+}
+
+model MarketBuyerAlias {
+  id            String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  listingId     String        @db.Uuid
+  buyerUserId   String        @db.Uuid
+  aliasCode     String        @db.VarChar(64)
+  buyerRating   String        @default("4.8★ KYC-Verified") @db.VarChar(64)
+  distanceKm    Int           @default(65)
+  createdAt     DateTime      @default(now()) @db.Timestamptz(6)
+  listing       MarketListing @relation(fields: [listingId], references: [id], onDelete: Cascade)
+
+  @@unique([listingId, buyerUserId])
+  @@unique([listingId, aliasCode])
+}
+
+model MarketBid {
+  id                 String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  listingId          String        @db.Uuid
+  buyerUserId        String        @db.Uuid
+  aliasCode          String        @db.VarChar(64)
+  buyerRating        String        @default("4.8★ KYC-Verified") @db.VarChar(64)
+  distanceKm         Int           @default(65)
+  amountPerKg        Int
+  deliveryMode       DeliveryMode  @default(FARM_GATE_PICKUP)
+  transportCostPerKg Int           @default(0)
+  grossAmount        Int
+  commissionAmount   Int
+  transportDeduction Int
+  netFarmerPayout    Int
+  netEffectivePerKg  Float
+  status             String        @default("ACTIVE") @db.VarChar(32)
+  createdAt          DateTime      @default(now()) @db.Timestamptz(6)
+  updatedAt          DateTime      @updatedAt @db.Timestamptz(6)
+  listing            MarketListing @relation(fields: [listingId], references: [id], onDelete: Cascade)
+
+  @@index([listingId, netFarmerPayout])
+  @@index([buyerUserId, createdAt])
+}
+
+model MarketOrder {
+  id                 String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  listingId          String        @unique @db.Uuid
+  bidId              String        @unique @db.Uuid
+  farmerPhone        String        @db.VarChar(32)
+  buyerUserId        String        @db.Uuid
+  aliasCode          String        @db.VarChar(64)
+  cropName           String        @db.VarChar(160)
+  quantityKg         Int
+  pricePerKg         Int
+  deliveryMode       DeliveryMode
+  grossAmount        Int
+  commissionAmount   Int
+  transportDeduction Int
+  netFarmerPayout    Int
+  status             String        @default("CONFIRMED_PENDING_SETTLEMENT") @db.VarChar(48)
+  createdAt          DateTime      @default(now()) @db.Timestamptz(6)
+  listing            MarketListing @relation(fields: [listingId], references: [id], onDelete: Restrict)
+
+  @@index([buyerUserId, createdAt])
+  @@index([farmerPhone, createdAt])
+}
+
+model AiCropAnalysis {
+  id           String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  listingId    String?        @db.Uuid
+  analysisType String         @db.VarChar(48)
+  model        String         @db.VarChar(80)
+  matchedCrop  Boolean?
+  grade        String?        @db.VarChar(32)
+  confidence   Int?
+  outputJson   String         @db.Text
+  latencyMs    Int            @default(0)
+  createdAt    DateTime       @default(now()) @db.Timestamptz(6)
+  listing      MarketListing? @relation(fields: [listingId], references: [id], onDelete: SetNull)
+
+  @@index([listingId, createdAt])
 }
 
 model DemoProduceListing {

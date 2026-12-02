@@ -1,0 +1,234 @@
+import {
+  Body,
+  Controller,
+  Get,
+  Headers,
+  HttpCode,
+  HttpStatus,
+  Post,
+  Query,
+  Req,
+  Res,
+  UnauthorizedException,
+  UseGuards,
+} from '@nestjs/common';
+import { IsIn, IsOptional, IsString, Matches, MaxLength } from 'class-validator';
+import { PrismaService } from '../../database/prisma.service';
+import { AuthGuard } from '../auth/auth.guard';
+import { MetaWhatsAppClient } from './meta-whatsapp.client';
+import { WhatsAppBotService } from './whatsapp-bot.service';
+import { parseInboundWebhook, toStoredPhone, toWhatsAppDigits } from './whatsapp-format';
+
+interface WebhookHttpRequest {
+  body?: unknown;
+  rawBody?: Buffer;
+}
+
+interface PlainTextResponseWriter {
+  status(code: number): PlainTextResponseWriter;
+  type(contentType: string): PlainTextResponseWriter;
+  send(body: string): void;
+  json(body: unknown): void;
+}
+
+class SendTestWhatsAppDto {
+  @IsString()
+  @Matches(/^\+?[1-9]\d{7,14}$/)
+  toPhoneNumber!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(160)
+  farmerName?: string;
+
+  @IsOptional()
+  @IsIn(['en', 'hi', 'kn'])
+  locale?: 'en' | 'hi' | 'kn';
+}
+
+class SimulateRealInboundDto {
+  @IsString()
+  @Matches(/^\+?[1-9]\d{7,14}$/)
+  fromPhoneNumber!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(160)
+  profileName?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  text?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  buttonAction?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(15_000_000)
+  mediaBase64?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(128)
+  mediaMimeType?: string;
+}
+
+@Controller()
+export class WhatsAppController {
+  constructor(
+    private readonly metaClient: MetaWhatsAppClient,
+    private readonly bot: WhatsAppBotService,
+    private readonly prisma: PrismaService,
+  ) {}
+
+  /**
+   * Official Meta WhatsApp Cloud API Webhook Verification Handshake.
+   * MUST return raw plain text `hub.challenge` (NOT JSON wrapped).
+   */
+  @Get('webhooks/whatsapp')
+  verifyWebhook(
+    @Query() query: Record<string, unknown>,
+    @Res() res: PlainTextResponseWriter,
+  ): void {
+    const nestedHub =
+      query.hub && typeof query.hub === 'object'
+        ? (query.hub as Record<string, unknown>)
+        : undefined;
+    const mode = String(query['hub.mode'] ?? nestedHub?.mode ?? '');
+    const verifyToken = String(
+      query['hub.verify_token'] ?? nestedHub?.verify_token ?? '',
+    );
+    const challenge = String(
+      query['hub.challenge'] ?? nestedHub?.challenge ?? '',
+    );
+
+    const expected = this.metaClient.getExpectedVerifyToken();
+    if (mode === 'subscribe' && verifyToken && verifyToken === expected) {
+      res.status(HttpStatus.OK).type('text/plain').send(challenge);
+      return;
+    }
+    res.status(HttpStatus.FORBIDDEN).json({
+      error: 'Webhook verification failed: invalid verify_token or mode.',
+    });
+  }
+
+  /**
+   * Official Meta WhatsApp Cloud API Inbound Webhook Event Receiver.
+   * Validates X-Hub-Signature-256 against rawBody and processes messages idempotently.
+   */
+  @Post('webhooks/whatsapp')
+  @HttpCode(HttpStatus.OK)
+  async receiveWebhook(
+    @Req() req: WebhookHttpRequest,
+    @Headers('x-hub-signature-256') signatureHeader: string | undefined,
+  ) {
+    const isValid = this.metaClient.verifyWebhookSignature(
+      req.rawBody,
+      signatureHeader,
+    );
+    if (!isValid) {
+      throw new UnauthorizedException('Invalid X-Hub-Signature-256 header.');
+    }
+
+    const parsedMessages = parseInboundWebhook(req.body);
+    const summary = await this.bot.processInboundMessages(parsedMessages);
+    return { received: true, ...summary };
+  }
+
+  /**
+   * Live Meta WhatsApp Cloud API & Gemini AI Integration Status.
+   */
+  @Get('whatsapp/status')
+  getWhatsAppStatus() {
+    return this.metaClient.getStatus();
+  }
+
+  /**
+   * Recent WhatsApp conversations for the Inspector / Coordinator Live Monitor.
+   */
+  @Get('whatsapp/conversations')
+  @UseGuards(AuthGuard)
+  async listConversations() {
+    const conversations = await this.prisma.whatsAppConversation.findMany({
+      orderBy: { updatedAt: 'desc' },
+      take: 15,
+      include: {
+        messages: {
+          orderBy: { createdAt: 'desc' },
+          take: 20,
+        },
+      },
+    });
+    return conversations.map((c) => ({
+      ...c,
+      messages: [...c.messages].reverse(),
+    }));
+  }
+
+  /**
+   * Sends a real WhatsApp welcome message to the given phone number via Meta Cloud API
+   * (and records it in the conversation log) so you can verify live delivery in 1 click.
+   */
+  @Post('whatsapp/test-send')
+  @HttpCode(HttpStatus.OK)
+  async sendTestWelcome(@Body() body: SendTestWhatsAppDto) {
+    const storedPhone = toStoredPhone(toWhatsAppDigits(body.toPhoneNumber));
+    const delivery = await this.bot.sendWelcomeMenu(
+      storedPhone,
+      body.farmerName?.trim() || 'Farmer',
+      body.locale ?? 'en',
+    );
+    return {
+      ...delivery,
+      toPhone: storedPhone,
+      status: this.metaClient.getStatus(),
+    };
+  }
+
+  /**
+   * Simulates an inbound farmer message against the REAL production WhatsAppBotService
+   * (creating real MarketListingDraft / MarketListing records) for local/UI testing.
+   */
+  @Post('whatsapp/simulate-inbound')
+  @HttpCode(HttpStatus.OK)
+  async simulateRealInbound(@Body() body: SimulateRealInboundDto) {
+    const digits = toWhatsAppDigits(body.fromPhoneNumber);
+    const hasMedia = Boolean(body.mediaBase64 && body.mediaBase64.trim());
+    const mime = body.mediaMimeType?.trim() || 'image/jpeg';
+    const kind = hasMedia
+      ? mime.startsWith('video/')
+        ? 'video'
+        : mime.startsWith('audio/')
+          ? 'audio'
+          : 'image'
+      : body.buttonAction
+        ? 'button'
+        : 'text';
+
+    await this.bot.handleSingleInbound({
+      messageId: `sim-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      from: digits,
+      profileName: body.profileName?.trim() || 'Farmer',
+      kind,
+      text: body.text,
+      buttonAction: body.buttonAction,
+      mediaMimeType: hasMedia ? mime : undefined,
+      directMediaDataUrl: body.mediaBase64,
+    });
+
+    const storedPhone = toStoredPhone(digits);
+    const convo = await this.prisma.whatsAppConversation.findUnique({
+      where: { phoneNumber: storedPhone },
+      include: { messages: { orderBy: { createdAt: 'asc' }, take: 40 } },
+    });
+
+    return {
+      conversation: convo,
+      status: this.metaClient.getStatus(),
+    };
+  }
+}

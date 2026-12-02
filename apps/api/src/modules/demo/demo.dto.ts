@@ -12,6 +12,7 @@ import {
 import type { DemoPersonaKey } from './demo-seed.util';
 
 export const DEMO_PERSONA_KEYS: DemoPersonaKey[] = [
+  'FARMER_VERIFIED',
   'BUYER_DRAFT',
   'BUYER_PENDING_KYC',
   'BUYER_MORE_INFO',

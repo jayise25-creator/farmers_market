@@ -15,7 +15,12 @@ import { AppConfigService } from './config/app-config.service';
 
 export async function createApiApplication(logger: LoggerService = new JsonLogger()): Promise<INestApplication> {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, { logger });
-  app.useBodyParser('json', { limit: '15mb' });
+  app.useBodyParser('json', {
+    limit: '15mb',
+    verify: (req: { rawBody?: Buffer }, _res: unknown, buf: Buffer) => {
+      req.rawBody = Buffer.from(buf);
+    },
+  });
   app.setGlobalPrefix('api/v1');
   const rawCors = process.env.API_CORS_ORIGINS;
   const allowAnyOrigin =
