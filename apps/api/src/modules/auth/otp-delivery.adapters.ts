@@ -218,6 +218,54 @@ export class Fast2SmsAndWhatsAppOtpDeliveryAdapter implements OtpDeliveryPort {
 export class EmailOtpDeliveryService {
   private readonly logger = new Logger(EmailOtpDeliveryService.name);
   private readonly testEmails = new Map<string, string>();
+  private cachedBrevoSenderEmail: string | null = null;
+
+  private async resolveBrevoSenderEmail(brevoKey: string): Promise<string | null> {
+    const explicit = (process.env.BREVO_SENDER_EMAIL ?? '').trim();
+    if (explicit) return explicit;
+    if (this.cachedBrevoSenderEmail) return this.cachedBrevoSenderEmail;
+
+    try {
+      const sendersRes = await fetch('https://api.brevo.com/v3/senders', {
+        method: 'GET',
+        headers: { accept: 'application/json', 'api-key': brevoKey },
+      });
+      if (sendersRes.ok) {
+        const data = (await sendersRes.json().catch(() => ({}))) as {
+          senders?: Array<{ email?: string; active?: boolean }>;
+        };
+        const list = data.senders ?? [];
+        const picked =
+          list.find((s) => s.active && s.email)?.email?.trim() ??
+          list.find((s) => s.email)?.email?.trim();
+        if (picked) {
+          this.cachedBrevoSenderEmail = picked;
+          return picked;
+        }
+      }
+    } catch {
+      // Fall through to /v3/account lookup
+    }
+
+    try {
+      const accountRes = await fetch('https://api.brevo.com/v3/account', {
+        method: 'GET',
+        headers: { accept: 'application/json', 'api-key': brevoKey },
+      });
+      if (accountRes.ok) {
+        const acct = (await accountRes.json().catch(() => ({}))) as { email?: string };
+        const acctEmail = acct.email?.trim();
+        if (acctEmail) {
+          this.cachedBrevoSenderEmail = acctEmail;
+          return acctEmail;
+        }
+      }
+    } catch {
+      // Handled by caller
+    }
+
+    return null;
+  }
 
   async deliverEmailOtp(input: {
     email: string;
@@ -267,9 +315,11 @@ export class EmailOtpDeliveryService {
 
     // 1. Brevo HTTP API (https://api.brevo.com/v3/smtp/email — 300 free emails/day to ANY recipient!)
     if (brevoKey) {
-      if (!brevoSender) {
+      const resolvedSender =
+        brevoSender || (await this.resolveBrevoSenderEmail(brevoKey));
+      if (!resolvedSender) {
         throw new ServiceUnavailableException(
-          'BREVO_SENDER_EMAIL must also be set in Railway Variables (use the Gmail/email address verified on your Brevo account).',
+          'Unable to detect a verified sender on your Brevo account. Add BREVO_SENDER_EMAIL in Railway Variables (e.g. jaybubna@gmail.com).',
         );
       }
       try {
@@ -281,7 +331,7 @@ export class EmailOtpDeliveryService {
             'content-type': 'application/json',
           },
           body: JSON.stringify({
-            sender: { name: 'Krishi Saathi Marketplace', email: brevoSender },
+            sender: { name: 'Krishi Saathi Marketplace', email: resolvedSender },
             to: [{ email: input.email }],
             subject,
             htmlContent,

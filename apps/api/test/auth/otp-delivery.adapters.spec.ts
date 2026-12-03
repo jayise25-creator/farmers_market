@@ -263,4 +263,52 @@ describe('OTP delivery adapter selection and ConsoleDevOtpDeliveryAdapter', () =
     expect(synthPhone).toMatch(/^\+999\d{10}$/);
     expect(crypto.syntheticPhoneForEmail('BUYER.ONE@example.com')).toBe(synthPhone);
   });
+
+  it('auto-discovers active Brevo sender email from /v3/senders when BREVO_SENDER_EMAIL is omitted', async () => {
+    const origEnv = process.env.NODE_ENV;
+    const origBrevoKey = process.env.BREVO_API_KEY;
+    const origBrevoSender = process.env.BREVO_SENDER_EMAIL;
+    const origFetch = global.fetch;
+    try {
+      process.env.NODE_ENV = 'production';
+      process.env.BREVO_API_KEY = 'xkeysib-auto-sender-key';
+      delete process.env.BREVO_SENDER_EMAIL;
+
+      const mockFetch = jest
+        .fn()
+        .mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({
+            senders: [{ id: 1, name: 'Jay', email: 'jaybubna@gmail.com', active: true }],
+          }),
+        })
+        .mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({ messageId: '<msg-auto@brevo>' }),
+        });
+      global.fetch = mockFetch as unknown as typeof fetch;
+
+      const service = new EmailOtpDeliveryService();
+      await service.deliverEmailOtp({
+        email: 'jaybubna@gmail.com',
+        code: '618294',
+        challengeId: 'ch-brevo-auto-1',
+      });
+
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+      expect(mockFetch.mock.calls[0]?.[0]).toBe('https://api.brevo.com/v3/senders');
+      expect(mockFetch.mock.calls[1]?.[0]).toBe('https://api.brevo.com/v3/smtp/email');
+      const sendBody = JSON.parse(String((mockFetch.mock.calls[1]?.[1] as RequestInit).body)) as {
+        sender: { email: string };
+      };
+      expect(sendBody.sender.email).toBe('jaybubna@gmail.com');
+    } finally {
+      process.env.NODE_ENV = origEnv;
+      if (origBrevoKey === undefined) delete process.env.BREVO_API_KEY;
+      else process.env.BREVO_API_KEY = origBrevoKey;
+      if (origBrevoSender === undefined) delete process.env.BREVO_SENDER_EMAIL;
+      else process.env.BREVO_SENDER_EMAIL = origBrevoSender;
+      global.fetch = origFetch;
+    }
+  });
 });
