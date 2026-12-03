@@ -247,4 +247,50 @@ describe('AiService advisory crop grading and multilingual extraction', () => {
       buildDeterministicFaqReply('ಬಿಡ್ ಇಷ್ಟವಾಗದಿದ್ದರೆ ಏನು ಮಾಡುವುದು?', 'kn'),
     ).toContain('₹0');
   });
+
+  it('automatically fails over to gemini-3.5-flash-lite when gemini-4-hydrogen returns HTTP 503 high demand', async () => {
+    process.env.GEMINI_API_KEY = 'AQ.test-auth-key-12345';
+    const mockFetch = jest
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 503,
+        text: async () =>
+          '{"error":{"message":"gemini-4-hydrogen is currently experiencing high demand"}}',
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          output_text: JSON.stringify({
+            detectedCrop: 'Mountain Valley Landscape',
+            matchesSelectedCrop: false,
+            grade: 'UNGRADED',
+            issues: ['Landscape scenery, not harvested Nashik Red Onion'],
+            confidence: 98,
+            explanation:
+              'The uploaded photo shows a mountain valley landscape rather than harvested Nashik Red Onion bulbs.',
+            farmerExplanation:
+              'This photo shows mountains and hills instead of Nashik Red Onion. Please upload a real photo of your onion harvest.',
+          }),
+        }),
+      });
+    global.fetch = mockFetch as unknown as typeof fetch;
+
+    const ai = new AiService(mockPrisma as never);
+    const res = await ai.analyzeCropPhoto({
+      cropName: 'Nashik Red Onion (55mm+ Export)',
+      mediaBase64: 'data:image/jpeg;base64,aGVsbG8=',
+      mediaMimeType: 'image/jpeg',
+    });
+
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+    const firstModel = (JSON.parse(String((mockFetch.mock.calls[0]?.[1] as RequestInit).body)) as { model: string }).model;
+    const secondModel = (JSON.parse(String((mockFetch.mock.calls[1]?.[1] as RequestInit).body)) as { model: string }).model;
+    expect(firstModel).toBe('gemini-4-hydrogen');
+    expect(secondModel).toBe('gemini-3.5-flash-lite');
+    expect(res.model).toBe('gemini-3.5-flash-lite');
+    expect(res.autoAction).toBe('REQUEST_REUPLOAD');
+    expect(res.detectedCrop).toBe('Mountain Valley Landscape');
+  });
 });

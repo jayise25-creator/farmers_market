@@ -44,7 +44,12 @@ export interface GeminiEngineStatus {
 
 const GEMINI_INTERACTIONS_ENDPOINT =
   'https://generativelanguage.googleapis.com/v1beta/interactions';
-const GEMINI_VISION_MODEL = 'gemini-4-hydrogen';
+const GEMINI_VISION_CASCADE = [
+  'gemini-4-hydrogen',
+  'gemini-3.5-flash-lite',
+  'gemini-4-argon',
+  'gemini-3.1-flash-lite',
+] as const;
 
 let runtimeGeminiKey = '';
 let lastCallProvider: 'gemini-4-hydrogen' | 'cv-pixel-inspector' | null = null;
@@ -108,36 +113,41 @@ export async function testGeminiConnection(
     };
   }
 
-  try {
-    const response = await fetch(GEMINI_INTERACTIONS_ENDPOINT, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': apiKey,
-      },
-      body: JSON.stringify({
-        model: GEMINI_VISION_MODEL,
-        input: 'Reply with the single word READY.',
-      }),
-    });
+  for (const model of GEMINI_VISION_CASCADE) {
+    try {
+      const response = await fetch(GEMINI_INTERACTIONS_ENDPOINT, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
+        body: JSON.stringify({
+          model,
+          input: 'Reply with the single word READY.',
+        }),
+      });
 
-    if (response.ok) {
-      const latencyMs = Date.now() - start;
-      lastCallProvider = 'gemini-4-hydrogen';
-      lastCallAt = new Date().toISOString();
-      lastError = null;
-      return {
-        ok: true,
-        status: getGeminiEngineStatus(),
-        latencyMs,
-        message: `Connected to Google Gemini API in ${latencyMs}ms.`,
-      };
-    } else {
-      const errText = await response.text().catch(() => '');
-      lastError = `HTTP ${response.status}: ${errText.slice(0, 160)}`;
+      if (response.ok) {
+        const latencyMs = Date.now() - start;
+        lastCallProvider = 'gemini-4-hydrogen';
+        lastCallAt = new Date().toISOString();
+        lastError = null;
+        return {
+          ok: true,
+          status: getGeminiEngineStatus(),
+          latencyMs,
+          message: `Connected to Google Gemini API (${model}) in ${latencyMs}ms.`,
+        };
+      } else {
+        const errText = await response.text().catch(() => '');
+        lastError = `HTTP ${response.status} (${model}): ${errText.slice(0, 140)}`;
+        if (![404, 429, 500, 502, 503, 504].includes(response.status)) {
+          break;
+        }
+      }
+    } catch (err) {
+      lastError = err instanceof Error ? err.message : 'Network error';
     }
-  } catch (err) {
-    lastError = err instanceof Error ? err.message : 'Network error';
   }
 
   return {
@@ -489,41 +499,53 @@ export async function verifyCropMediaWithGemini(
   });
 
   try {
-    const controller = new AbortController();
-    // 28-second timeout so Gemini Vision never aborts mid-generation on large images
-    const timeout = setTimeout(() => controller.abort(), 28000);
+    let textOutput: string | undefined;
+    for (const model of GEMINI_VISION_CASCADE) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 22000);
+      try {
+        const payload: Record<string, unknown> = {
+          model,
+          input: contentParts,
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: CROP_VERIFICATION_JSON_SCHEMA,
+          },
+        };
+        if (model.startsWith('gemini-4-')) {
+          payload.generation_config = { thinking_level: 'low' };
+        }
+        const response = await fetch(GEMINI_INTERACTIONS_ENDPOINT, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey,
+          },
+          body: JSON.stringify(payload),
+          signal: controller.signal,
+        }).finally(() => clearTimeout(timeout));
 
-    const response = await fetch(GEMINI_INTERACTIONS_ENDPOINT, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': apiKey,
-      },
-      body: JSON.stringify({
-        model: GEMINI_VISION_MODEL,
-        input: contentParts,
-        generation_config: {
-          thinking_level: 'low',
-        },
-        response_format: {
-          type: 'text',
-          mime_type: 'application/json',
-          schema: CROP_VERIFICATION_JSON_SCHEMA,
-        },
-      }),
-      signal: controller.signal,
-    }).finally(() => clearTimeout(timeout));
+        if (!response.ok) {
+          const errText = await response.text().catch(() => '');
+          lastError = `HTTP ${response.status} (${model}): ${errText.slice(0, 120)}`;
+          if ([404, 429, 500, 502, 503, 504].includes(response.status)) {
+            continue;
+          }
+          break;
+        }
 
-    if (!response.ok) {
-      const errText = await response.text().catch(() => '');
-      lastError = `HTTP ${response.status}: ${errText.slice(0, 120)}`;
-      lastCallProvider = 'cv-pixel-inspector';
-      lastCallAt = new Date().toISOString();
-      return localCvResult;
+        const body = (await response.json()) as GeminiInteractionResponse;
+        const candidate = extractInteractionOutputText(body);
+        if (candidate) {
+          textOutput = candidate;
+          break;
+        }
+      } catch (innerErr) {
+        clearTimeout(timeout);
+        lastError = innerErr instanceof Error ? innerErr.message : 'Network error';
+      }
     }
-
-    const body = (await response.json()) as GeminiInteractionResponse;
-    const textOutput = extractInteractionOutputText(body);
 
     if (!textOutput) {
       lastCallProvider = 'cv-pixel-inspector';

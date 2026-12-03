@@ -5,6 +5,12 @@ import { PrismaService } from '../../database/prisma.service';
 const GEMINI_INTERACTIONS_ENDPOINT =
   'https://generativelanguage.googleapis.com/v1beta/interactions';
 const GEMINI_VISION_AND_NLU_MODEL = 'gemini-4-hydrogen';
+const GEMINI_MULTIMODAL_CASCADE = [
+  'gemini-4-hydrogen',
+  'gemini-3.5-flash-lite',
+  'gemini-4-argon',
+  'gemini-3.1-flash-lite',
+] as const;
 const GEMINI_TRANSCRIBE_MODEL = 'gemini-3.5-transcribe';
 
 export type SupportedFarmerLocale = 'en' | 'hi' | 'kn';
@@ -517,6 +523,74 @@ export class AiService {
     return this.resolveApiKey().length >= 10;
   }
 
+  /**
+   * Executes an Interactions API call across the multimodal model cascade so temporary
+   * 503 high-demand or 429 capacity spikes on gemini-4-hydrogen seamlessly fail over
+   * to gemini-3.5-flash-lite / gemini-4-argon / gemini-3.1-flash-lite.
+   */
+  private async callInteractionsCascade(params: {
+    apiKey: string;
+    input: unknown;
+    responseSchema?: Record<string, unknown>;
+    timeoutMs: number;
+  }): Promise<{ outputText: string; usedModel: string } | null> {
+    for (const model of GEMINI_MULTIMODAL_CASCADE) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), params.timeoutMs);
+      try {
+        const payload: Record<string, unknown> = {
+          model,
+          input: params.input,
+        };
+        if (model.startsWith('gemini-4-')) {
+          payload.generation_config = { thinking_level: 'low' };
+        }
+        if (params.responseSchema) {
+          payload.response_format = {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: params.responseSchema,
+          };
+        }
+
+        const response = await fetch(GEMINI_INTERACTIONS_ENDPOINT, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': params.apiKey,
+          },
+          body: JSON.stringify(payload),
+          signal: controller.signal,
+        }).finally(() => clearTimeout(timer));
+
+        if (!response.ok) {
+          const errBody = await response.text().catch(() => '');
+          this.logger.warn(
+            `Gemini model ${model} returned HTTP ${response.status}: ${errBody.slice(0, 140)}`,
+          );
+          if ([404, 429, 500, 502, 503, 504].includes(response.status)) {
+            continue;
+          }
+          return null;
+        }
+
+        const body = (await response.json()) as GeminiInteractionBody;
+        const outputText = extractGeminiText(body);
+        if (outputText) {
+          return { outputText, usedModel: model };
+        }
+      } catch (err) {
+        clearTimeout(timer);
+        this.logger.warn(
+          `Gemini model ${model} call failed: ${
+            err instanceof Error ? err.message : 'network error'
+          }`,
+        );
+      }
+    }
+    return null;
+  }
+
   private async compressImageIfPossible(
     base64Data: string,
     mimeType: string,
@@ -629,56 +703,29 @@ export class AiService {
       `5. Write "farmerExplanation" in ${targetLanguageLabel} (2 friendly, practical sentences) addressed directly to the farmer.`;
 
     try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 20_000);
-
-      const response = await fetch(GEMINI_INTERACTIONS_ENDPOINT, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': apiKey,
-        },
-        body: JSON.stringify({
-          model: GEMINI_VISION_AND_NLU_MODEL,
-          input: [
-            {
-              type: isVideo ? 'video' : 'image',
-              data: prepared.base64,
-              mime_type: prepared.mimeType,
-            },
-            {
-              type: 'text',
-              text: prompt,
-            },
-          ],
-          generation_config: {
-            thinking_level: 'low',
+      const cascadeRes = await this.callInteractionsCascade({
+        apiKey,
+        input: [
+          {
+            type: isVideo ? 'video' : 'image',
+            data: prepared.base64,
+            mime_type: prepared.mimeType,
           },
-          response_format: {
+          {
             type: 'text',
-            mime_type: 'application/json',
-            schema: PHOTO_ADVISORY_SCHEMA,
+            text: prompt,
           },
-        }),
-        signal: controller.signal,
-      }).finally(() => clearTimeout(timer));
+        ],
+        responseSchema: PHOTO_ADVISORY_SCHEMA,
+        timeoutMs: 18_000,
+      });
 
       const latencyMs = Date.now() - startedAt;
-
-      if (!response.ok) {
-        const errBody = await response.text().catch(() => '');
-        this.logger.warn(
-          `Gemini photo advisory HTTP ${response.status}: ${errBody.slice(0, 160)}`,
-        );
+      if (!cascadeRes) {
         return this.buildSafeInspectorFallback(input.cropName, locale, latencyMs);
       }
 
-      const body = (await response.json()) as GeminiInteractionBody;
-      const outputText = extractGeminiText(body);
-      if (!outputText) {
-        return this.buildSafeInspectorFallback(input.cropName, locale, latencyMs);
-      }
-
+      const { outputText, usedModel } = cascadeRes;
       const parsed = JSON.parse(stripCodeFences(outputText)) as {
         detectedCrop?: string;
         matchesSelectedCrop?: boolean;
@@ -719,7 +766,7 @@ export class AiService {
       await this.recordAnalysis({
         listingId: input.listingId,
         analysisType: 'PHOTO_GRADE',
-        model: GEMINI_VISION_AND_NLU_MODEL,
+        model: usedModel,
         matchedCrop: matchesSelectedCrop,
         grade,
         confidence,
@@ -744,7 +791,7 @@ export class AiService {
         confidence,
         explanation,
         farmerExplanation,
-        model: GEMINI_VISION_AND_NLU_MODEL,
+        model: usedModel,
         latencyMs,
         autoAction,
       };
@@ -781,39 +828,19 @@ export class AiService {
 
     const startedAt = Date.now();
     try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 10_000);
-
-      const response = await fetch(GEMINI_INTERACTIONS_ENDPOINT, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': apiKey,
-        },
-        body: JSON.stringify({
-          model: GEMINI_VISION_AND_NLU_MODEL,
-          input:
-            `Extract agricultural crop listing fields from this Indian farmer message (may be English, Hindi, Hinglish, Kannada, or Kanglish). ` +
-            `Do NOT invent a cropName if the farmer is only asking a general question or greeting. ` +
-            `Convert quintals to kg (1 quintal = 100 kg) and tons to kg (1 ton = 1000 kg). ` +
-            `Current selected crop (if any): "${input.currentCrop ?? ''}".\n` +
-            `Farmer message: "${normalizedText}"`,
-          generation_config: {
-            thinking_level: 'low',
-          },
-          response_format: {
-            type: 'text',
-            mime_type: 'application/json',
-            schema: CONVERSATION_EXTRACT_SCHEMA,
-          },
-        }),
-        signal: controller.signal,
-      }).finally(() => clearTimeout(timer));
-
-      if (!response.ok) return deterministic;
-      const body = (await response.json()) as GeminiInteractionBody;
-      const outputText = extractGeminiText(body);
-      if (!outputText) return deterministic;
+      const cascadeRes = await this.callInteractionsCascade({
+        apiKey,
+        input:
+          `Extract agricultural crop listing fields from this Indian farmer message (may be English, Hindi, Hinglish, Kannada, or Kanglish). ` +
+          `Do NOT invent a cropName if the farmer is only asking a general question or greeting. ` +
+          `Convert quintals to kg (1 quintal = 100 kg) and tons to kg (1 ton = 1000 kg). ` +
+          `Current selected crop (if any): "${input.currentCrop ?? ''}".\n` +
+          `Farmer message: "${normalizedText}"`,
+        responseSchema: CONVERSATION_EXTRACT_SCHEMA,
+        timeoutMs: 9_000,
+      });
+      if (!cascadeRes) return deterministic;
+      const { outputText, usedModel } = cascadeRes;
 
       const parsed = JSON.parse(stripCodeFences(outputText)) as {
         cropName?: string;
@@ -842,7 +869,7 @@ export class AiService {
 
       await this.recordAnalysis({
         analysisType: 'CONVERSATION_EXTRACT',
-        model: GEMINI_VISION_AND_NLU_MODEL,
+        model: usedModel,
         outputJson: JSON.stringify(merged),
         latencyMs: Date.now() - startedAt,
       });
@@ -878,42 +905,26 @@ export class AiService {
 
     const startedAt = Date.now();
     try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 10_000);
-
-      const response = await fetch(GEMINI_INTERACTIONS_ENDPOINT, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': apiKey,
-        },
-        body: JSON.stringify({
-          model: GEMINI_VISION_AND_NLU_MODEL,
-          input:
-            `You are Krishi Saathi's official WhatsApp Farmer Assistant in India. ${langInstruction}\n` +
-            `Ground your answer ONLY in these exact platform facts (keep it 2 to 4 short WhatsApp-friendly sentences, never invent unverified market prices):\n` +
-            `- Farmers list crops via WhatsApp by sharing Crop Name, Quantity (kg/quintal), Minimum Reserve Price (₹/kg), Bidding Window (hours), and a real crop photo/video.\n` +
-            `- Gemini AI gives an advisory crop check & suggested grade (A/B/C), and a Human Quality Inspector makes the final verification decision.\n` +
-            `- Nothing goes LIVE without the farmer tapping "Yes, Put LIVE" after Human Inspector approval.\n` +
-            `- Buyer identities are strictly masked as "Verified Buyer #B-xxx", and bids are ranked by Net Cash In-Hand after deducting the 1.5% platform fee and transport (Farm-Gate Pickup = ₹0/kg farmer cost; Mandi Hub Delivery = ₹4/kg).\n` +
-            `- Farmers have 100% freedom to reject all bids or withdraw to sell elsewhere at any time for ₹0 fee and ₹0 penalty.\n` +
-            `Active draft crop: "${input.currentCrop ?? 'none yet'}".\n` +
-            `Farmer's question: "${input.question}"`,
-          generation_config: {
-            thinking_level: 'low',
-          },
-        }),
-        signal: controller.signal,
-      }).finally(() => clearTimeout(timer));
-
-      if (!response.ok) return fallback;
-      const body = (await response.json()) as GeminiInteractionBody;
-      const answer = extractGeminiText(body);
-      if (!answer) return fallback;
+      const cascadeRes = await this.callInteractionsCascade({
+        apiKey,
+        input:
+          `You are Krishi Saathi's official WhatsApp Farmer Assistant in India. ${langInstruction}\n` +
+          `Ground your answer ONLY in these exact platform facts (keep it 2 to 4 short WhatsApp-friendly sentences, never invent unverified market prices):\n` +
+          `- Farmers list crops via WhatsApp by sharing Crop Name, Quantity (kg/quintal), Minimum Reserve Price (₹/kg), Bidding Window (hours), and a real crop photo/video.\n` +
+          `- Gemini AI gives an advisory crop check & suggested grade (A/B/C), and a Human Quality Inspector makes the final verification decision.\n` +
+          `- Nothing goes LIVE without the farmer tapping "Yes, Put LIVE" after Human Inspector approval.\n` +
+          `- Buyer identities are strictly masked as "Verified Buyer #B-xxx", and bids are ranked by Net Cash In-Hand after deducting the 1.5% platform fee and transport (Farm-Gate Pickup = ₹0/kg farmer cost; Mandi Hub Delivery = ₹4/kg).\n` +
+          `- Farmers have 100% freedom to reject all bids or withdraw to sell elsewhere at any time for ₹0 fee and ₹0 penalty.\n` +
+          `Active draft crop: "${input.currentCrop ?? 'none yet'}".\n` +
+          `Farmer's question: "${input.question}"`,
+        timeoutMs: 9_000,
+      });
+      if (!cascadeRes) return fallback;
+      const { outputText: answer, usedModel } = cascadeRes;
 
       await this.recordAnalysis({
         analysisType: 'FARMER_QA',
-        model: GEMINI_VISION_AND_NLU_MODEL,
+        model: usedModel,
         outputJson: JSON.stringify({ locale: input.locale, answer }),
         latencyMs: Date.now() - startedAt,
       });
