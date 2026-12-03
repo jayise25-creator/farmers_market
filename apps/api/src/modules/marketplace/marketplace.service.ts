@@ -14,11 +14,24 @@ import {
   VerificationSubjectType,
 } from '@prisma/client';
 import { PrismaService } from '../../database/prisma.service';
-import { AiService, type CropPhotoAdvisoryResult } from '../ai/ai.service';
+import {
+  AiService,
+  type CropPhotoAdvisoryResult,
+  type SupportedFarmerLocale,
+} from '../ai/ai.service';
 import { DemoService } from '../demo/demo.service';
-import { formatInr } from '../demo/demo-whatsapp.helper';
+import {
+  formatInr,
+  normalizeDemoLocale,
+  type DemoWhatsAppLocale,
+} from '../demo/demo-whatsapp.helper';
 import { MetaWhatsAppClient } from '../whatsapp/meta-whatsapp.client';
 import { toStoredPhone, toWhatsAppDigits } from '../whatsapp/whatsapp-format';
+import {
+  buildInspectorApprovedWhatsAppReply,
+  buildInspectorRejectedWhatsAppReply,
+  buildNewAnonymousBidWhatsAppReply,
+} from '../whatsapp/whatsapp-i18n';
 
 export interface FarmerMaskedBid {
   id: string;
@@ -111,6 +124,23 @@ export class MarketplaceService {
     const digits = toWhatsAppDigits(raw);
     if (!digits) return raw.trim();
     return toStoredPhone(digits);
+  }
+
+  private async resolveFarmerLocale(rawPhone: string): Promise<DemoWhatsAppLocale> {
+    const stored = this.normalizeStoredPhone(rawPhone);
+    const [convo, draft] = await Promise.all([
+      this.prisma.whatsAppConversation.findUnique({
+        where: { phoneNumber: stored },
+        select: { preferredLocale: true },
+      }),
+      this.prisma.marketListingDraft.findUnique({
+        where: { phoneNumber: stored },
+        select: { preferredLocale: true },
+      }),
+    ]);
+    return normalizeDemoLocale(
+      draft?.preferredLocale || convo?.preferredLocale || 'en',
+    );
   }
 
   async getFarmerDashboard(userId: string) {
@@ -280,6 +310,7 @@ export class MarketplaceService {
     biddingDurationHours: number;
     mediaBase64: string;
     mediaMimeType?: string;
+    preferredLocale?: SupportedFarmerLocale;
     forceForwardToInspector?: boolean;
   }): Promise<{
     outcome: 'REUPLOAD_REQUESTED' | 'QUEUED_FOR_INSPECTOR';
@@ -296,6 +327,7 @@ export class MarketplaceService {
       cropName: params.cropName,
       mediaBase64: params.mediaBase64,
       mediaMimeType: params.mediaMimeType,
+      preferredLocale: params.preferredLocale,
     });
 
     if (
@@ -725,37 +757,20 @@ export class MarketplaceService {
     });
 
     const ranked = computeRankedMaskedBids(allBids, listing.quantityKg);
-    const best = ranked[0]!;
-
-    // Notify farmer on Real WhatsApp (and record in WhatsApp conversation log)
-    const bidLines = ranked
-      .slice(0, 4)
-      .map(
-        (b) =>
-          `${b.isBestChoice ? '⭐ *BEST CHOICE* ' : '• '}*${b.aliasCode}* — ₹${b.amountPerKg}/kg (${
-            b.transportCostPerKg === 0 ? 'Farm-Gate ₹0 transport' : 'Hub -₹4/kg'
-          })\n  👉 *Net In-Hand: ${formatInr(b.netFarmerPayout)} (₹${b.netEffectivePerKg}/kg)*`,
-      )
-      .join('\n\n');
+    const farmerLocale = await this.resolveFarmerLocale(listing.farmerPhone);
+    const bidNotification = buildNewAnonymousBidWhatsAppReply(farmerLocale, {
+      listingId: listing.id,
+      cropName: listing.cropName,
+      quantityKg: listing.quantityKg,
+      ranked,
+    });
 
     await this.whatsappClient.sendAndRecord({
       toPhone: listing.farmerPhone,
       farmerName: listing.farmerName,
-      text:
-        `🔔 *New Anonymous Bid Received on ${listing.cropName} (${listing.quantityKg.toLocaleString('en-IN')} kg)!*\n` +
-        `_(Buyer names are strictly hidden to protect your freedom)_\n\n` +
-        `${bidLines}\n\n` +
-        `💡 ${best.recommendationReason}`,
-      buttons: [
-        {
-          label: `⭐ Accept ${best.aliasCode.replace('Verified Buyer ', '')}`,
-          action: `REAL_ACCEPT_BID:${listing.id}:${best.id}`,
-        },
-        {
-          label: '🚪 Sell Elsewhere (₹0)',
-          action: `REAL_WITHDRAW:${listing.id}`,
-        },
-      ],
+      locale: farmerLocale,
+      text: bidNotification.text,
+      buttons: bidNotification.buttons,
     });
 
     return {
@@ -884,15 +899,19 @@ export class MarketplaceService {
         },
       });
 
+      const farmerLocale = await this.resolveFarmerLocale(listing.farmerPhone);
+      const rejectedMsg = buildInspectorRejectedWhatsAppReply(farmerLocale, {
+        cropName: listing.cropName,
+        quantityKg: listing.quantityKg,
+        inspectorNotes: updated.inspectorNotes ?? '',
+      });
+
       await this.whatsappClient.sendAndRecord({
         toPhone: listing.farmerPhone,
         farmerName: listing.farmerName,
-        text:
-          `⚠️ *Human Quality Inspector Requested a New Photo/Video*\n` +
-          `• *Crop:* ${listing.cropName} (${listing.quantityKg.toLocaleString('en-IN')} kg)\n` +
-          `• *Inspector Note:* ${updated.inspectorNotes}\n\n` +
-          `📎 Please attach and send a clear photo or video of your ${listing.cropName} in this WhatsApp chat (or on the Farmer Web Portal).`,
-        buttons: [{ label: '🌾 Start Fresh', action: 'REAL_START_LISTING' }],
+        locale: farmerLocale,
+        text: rejectedMsg.text,
+        buttons: rejectedMsg.buttons,
       });
 
       return this.formatFarmerListing(updated);
@@ -919,26 +938,22 @@ export class MarketplaceService {
       include: { bids: true },
     });
 
+    const farmerLocale = await this.resolveFarmerLocale(listing.farmerPhone);
+    const approvedMsg = buildInspectorApprovedWhatsAppReply(farmerLocale, {
+      listingId: approved.id,
+      cropName: approved.cropName,
+      quantityKg: approved.quantityKg,
+      verifiedGrade: finalGrade,
+      reservePricePerKg: approved.reservePricePerKg,
+      biddingDurationHours: approved.biddingDurationHours,
+    });
+
     await this.whatsappClient.sendAndRecord({
       toPhone: listing.farmerPhone,
       farmerName: listing.farmerName,
-      text:
-        `🎉 *Human Quality Inspector Approved Your Crop!*\n` +
-        `• *Crop:* ${approved.cropName} (${approved.quantityKg.toLocaleString('en-IN')} kg)\n` +
-        `• *Verified Grade:* ${finalGrade}\n` +
-        `• *Reserve Price:* ₹${approved.reservePricePerKg}/kg\n` +
-        `• *Bidding Window:* ${approved.biddingDurationHours} Hours\n\n` +
-        `❓ *Do we have your permission to put your crop LIVE for buyers now?*`,
-      buttons: [
-        {
-          label: '✅ Yes, Put LIVE',
-          action: `REAL_CONFIRM_PUBLISH:${approved.id}`,
-        },
-        {
-          label: '❌ No, Cancel',
-          action: `REAL_CANCEL_PUBLISH:${approved.id}`,
-        },
-      ],
+      locale: farmerLocale,
+      text: approvedMsg.text,
+      buttons: approvedMsg.buttons,
     });
 
     return this.formatFarmerListing(approved);

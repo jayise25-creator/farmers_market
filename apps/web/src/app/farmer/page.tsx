@@ -460,7 +460,26 @@ export default function FarmerWhatsAppHandoffPage() {
                 </p>
               </div>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <div className="mr-1 flex items-center rounded-md bg-emerald-950/50 p-0.5 text-[11px]">
+                {(
+                  [
+                    { code: 'en', label: 'EN' },
+                    { code: 'hi', label: 'हिन्दी' },
+                    { code: 'kn', label: 'ಕನ್ನಡ' },
+                  ] as const
+                ).map((loc) => (
+                  <button
+                    key={loc.code}
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleButtonTap(`LOCALE:${loc.code}`)}
+                    className="rounded px-2 py-0.5 font-semibold text-emerald-50 hover:bg-emerald-700/80 disabled:opacity-50 cursor-pointer"
+                  >
+                    {loc.label}
+                  </button>
+                ))}
+              </div>
               <Link href="/inspector">
                 <Button size="sm" variant="secondary" className="h-7 text-[11px]">
                   Open /inspector

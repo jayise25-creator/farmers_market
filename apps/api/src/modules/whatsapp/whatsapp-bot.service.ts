@@ -5,7 +5,12 @@ import {
   WhatsAppMessageDirection,
 } from '@prisma/client';
 import { PrismaService } from '../../database/prisma.service';
-import { AiService } from '../ai/ai.service';
+import {
+  AiService,
+  detectMessageLocale,
+  isFarmerQuestionOrDoubt,
+  normalizeIndicDigits,
+} from '../ai/ai.service';
 import {
   buildAskBidDurationReply,
   buildAskCropReply,
@@ -23,6 +28,18 @@ import {
   toStoredPhone,
   toWhatsAppDigits,
 } from './whatsapp-format';
+import {
+  buildAskCropTipSuffix,
+  buildBidAcceptedReply,
+  buildLotCancelledBeforePublishReply,
+  buildLotPublishedLiveReply,
+  buildLotWithdrawnReply,
+  buildMediaDownloadFailedReply,
+  buildMediaQueuedReply,
+  buildPhotoMismatchReply,
+  buildRealAskMediaReply,
+  buildVoiceFallbackReply,
+} from './whatsapp-i18n';
 
 @Injectable()
 export class WhatsAppBotService {
@@ -81,7 +98,6 @@ export class WhatsAppBotService {
     const storedPhone = toStoredPhone(digits);
     const displayName = msg.profileName?.trim() || 'Farmer';
 
-    // Ensure Farmer User + FarmerProfile + WhatsAppConversation + MarketListingDraft exist
     const { farmerUser, convo, draft } = await this.ensureFarmerRecords(
       storedPhone,
       displayName,
@@ -91,7 +107,6 @@ export class WhatsAppBotService {
       draft.preferredLocale || convo.preferredLocale,
     );
 
-    // Record inbound message with providerMessageId for strict webhook idempotency
     const inboundSummary =
       msg.text ||
       msg.caption ||
@@ -130,19 +145,34 @@ export class WhatsAppBotService {
         if (transcript) {
           effectiveText = transcript.trim();
         } else {
+          const fallback = buildVoiceFallbackReply(locale);
           await this.metaClient.sendAndRecord({
             toPhone: storedPhone,
             farmerName: farmerUser.displayName ?? displayName,
             locale,
-            text:
-              '🎤 Voice note received! Please type your crop details or tap an option below so we get the exact numbers right:',
-            buttons: [
-              { label: '🌾 List a Crop', action: 'REAL_START_LISTING' },
-              { label: '📊 Check My Bids', action: 'REAL_CHECK_BIDS' },
-            ],
+            text: fallback.text,
+            buttons: fallback.buttons,
           });
           return;
         }
+      }
+    }
+
+    // Auto-switch locale immediately when farmer writes in Hindi/Hinglish/Kannada/Kanglish
+    if (effectiveText) {
+      const quickLoc = detectMessageLocale(effectiveText);
+      if (quickLoc && quickLoc !== locale) {
+        locale = quickLoc;
+        await Promise.all([
+          this.prisma.whatsAppConversation.update({
+            where: { id: convo.id },
+            data: { preferredLocale: locale },
+          }),
+          this.prisma.marketListingDraft.update({
+            where: { id: draft.id },
+            data: { preferredLocale: locale },
+          }),
+        ]);
       }
     }
 
@@ -168,13 +198,11 @@ export class WhatsAppBotService {
           toPhone: storedPhone,
           farmerName: farmerUser.displayName ?? displayName,
           locale,
-          text:
-            '⚠️ Could not download the media attachment from WhatsApp. Please resend a clear crop photo or short video.',
+          text: buildMediaDownloadFailedReply(locale),
         });
         return;
       }
 
-      // If caption had crop details, extract them first
       let cropName = draft.cropName;
       let quantityKg = draft.quantityKg;
       let reservePricePerKg = draft.reservePricePerKg;
@@ -186,6 +214,9 @@ export class WhatsAppBotService {
           currentCrop: cropName,
           preferredLocale: locale,
         });
+        if (extracted.detectedLocale && extracted.detectedLocale !== locale) {
+          locale = extracted.detectedLocale;
+        }
         cropName = extracted.cropName ?? cropName;
         quantityKg = extracted.quantityKg ?? quantityKg;
         reservePricePerKg = extracted.reservePricePerKg ?? reservePricePerKg;
@@ -193,11 +224,11 @@ export class WhatsAppBotService {
           extracted.biddingDurationHours ?? biddingDurationHours;
       }
 
-      // If farmer sent photo before filling crop/qty/price/timer, save media in draft and ask missing fields!
       if (!cropName || !quantityKg || !reservePricePerKg || !biddingDurationHours) {
         const updatedDraft = await this.prisma.marketListingDraft.update({
           where: { id: draft.id },
           data: {
+            preferredLocale: locale,
             cropName,
             quantityKg,
             reservePricePerKg,
@@ -207,7 +238,12 @@ export class WhatsAppBotService {
             mediaType: msg.kind === 'video' ? 'VIDEO' : 'PHOTO',
           },
         });
-        await this.promptNextMissingField(storedPhone, farmerUser.displayName ?? displayName, locale, updatedDraft);
+        await this.promptNextMissingField(
+          storedPhone,
+          farmerUser.displayName ?? displayName,
+          locale,
+          updatedDraft,
+        );
         return;
       }
 
@@ -223,43 +259,41 @@ export class WhatsAppBotService {
         biddingDurationHours,
         mediaBase64: downloaded.dataUrl,
         mediaMimeType: downloaded.mimeType,
+        preferredLocale: locale,
       });
 
       if (submission.outcome === 'REUPLOAD_REQUESTED') {
+        const mismatchReply = buildPhotoMismatchReply(locale, {
+          cropName,
+          detectedCrop: submission.aiAdvisory.detectedCrop,
+          farmerExplanation: submission.aiAdvisory.farmerExplanation,
+        });
         await this.metaClient.sendAndRecord({
           toPhone: storedPhone,
           farmerName: farmerUser.displayName ?? displayName,
           locale,
-          text:
-            `🚫 *Photo Does Not Match Selected Crop*\n` +
-            `• *Crop Selected:* ${cropName}\n` +
-            `• *Detected in Photo:* ${submission.aiAdvisory.detectedCrop}\n\n` +
-            `${submission.aiAdvisory.explanation}\n\n` +
-            `📎 *Please send a real photo or short video of ${cropName} in this chat.*`,
-          buttons: [{ label: '🌾 Change Crop', action: 'REAL_START_LISTING' }],
+          text: mismatchReply.text,
+          buttons: mismatchReply.buttons,
         });
         return;
       }
 
-      const gradeLine =
-        submission.aiAdvisory.grade !== 'UNGRADED'
-          ? `• *AI Suggested Grade:* Grade ${submission.aiAdvisory.grade} _(Advisory — Human Inspector decides final grade)_\n`
-          : '';
+      const queuedReply = buildMediaQueuedReply(locale, {
+        cropName,
+        quantityKg,
+        reservePricePerKg,
+        biddingDurationHours,
+        aiGrade: submission.aiAdvisory.grade,
+        farmerExplanation: submission.aiAdvisory.farmerExplanation,
+        mediaKind: msg.kind,
+      });
 
       await this.metaClient.sendAndRecord({
         toPhone: storedPhone,
         farmerName: farmerUser.displayName ?? displayName,
         locale,
-        text:
-          `📸 *Crop Media Received — Sent to Human Quality Inspector!*\n` +
-          `• *Crop:* ${cropName} (${quantityKg.toLocaleString('en-IN')} kg @ ₹${reservePricePerKg}/kg)\n` +
-          `• *Bidding Window:* ${biddingDurationHours} Hours\n` +
-          `${gradeLine}\n` +
-          `👩‍🔬 A *Human Quality Inspector* is now reviewing your uploaded ${msg.kind}. As soon as they approve it, we will message you right here to ask your final permission before going LIVE!`,
-        buttons: [
-          { label: '📊 Check My Lots', action: 'REAL_CHECK_BIDS' },
-          { label: '🌾 List Another Crop', action: 'REAL_START_LISTING' },
-        ],
+        text: queuedReply.text,
+        buttons: queuedReply.buttons,
       });
       return;
     }
@@ -278,17 +312,20 @@ export class WhatsAppBotService {
       return;
     }
 
-    // 4. Handle Free-Form Text Commands & Multilingual AI Assistant
-    const lower = effectiveText.toLowerCase();
+    // 4. Handle Greetings & Menu Commands (EN / HI / KN)
+    const normalizedText = normalizeIndicDigits(effectiveText).trim();
+    const lower = normalizedText.toLowerCase();
     if (
-      !effectiveText ||
+      !normalizedText ||
       lower === 'hi' ||
       lower === 'hello' ||
       lower === 'namaste' ||
+      lower === 'namaskara' ||
       lower === 'start' ||
       lower === 'menu' ||
-      effectiveText === 'नमस्ते' ||
-      effectiveText === 'ನಮಸ್ಕಾರ'
+      normalizedText === 'नमस्ते' ||
+      normalizedText === 'नमस्कार' ||
+      normalizedText === 'ನಮಸ್ಕಾರ'
     ) {
       await this.sendWelcomeMenu(
         storedPhone,
@@ -298,24 +335,97 @@ export class WhatsAppBotService {
       return;
     }
 
-    if (lower === 'bids' || lower.includes('check bid') || lower.includes('status')) {
-      await this.sendFarmerLotsSummary(
-        storedPhone,
-        farmerUser.id,
-        farmerUser.displayName ?? displayName,
+    if (
+      lower === 'bids' ||
+      lower.includes('check bid') ||
+      lower.includes('my bid') ||
+      lower === 'status' ||
+      normalizedText.includes('बोली') ||
+      normalizedText.includes('बोलियां') ||
+      normalizedText.includes('ಬಿಡ್')
+    ) {
+      // Only jump to bids summary if not asking a question like "what if I don't like bids?"
+      if (!isFarmerQuestionOrDoubt(normalizedText)) {
+        await this.sendFarmerLotsSummary(
+          storedPhone,
+          farmerUser.id,
+          farmerUser.displayName ?? displayName,
+          locale,
+        );
+        return;
+      }
+    }
+
+    // 5. Handle Farmer Questions / Doubts with Relevant Multilingual AI Assistant
+    //    (Never mistake a question like "What happens if I do not like any buyer bids?" for a crop name!)
+    if (isFarmerQuestionOrDoubt(normalizedText)) {
+      const answer = await this.ai.answerFarmerQuestion({
+        question: normalizedText,
         locale,
-      );
+        currentCrop: draft.cropName,
+        currentStep: draft.step,
+      });
+
+      const buttons: EngineButton[] = draft.cropName
+        ? [
+            {
+              label:
+                locale === 'hi'
+                  ? '🌾 सूची जारी रखें'
+                  : locale === 'kn'
+                    ? '🌾 ಮುಂದುವರಿಸಿ'
+                    : '🌾 Continue Listing',
+              action: 'REAL_CONTINUE_DRAFT',
+            },
+            {
+              label:
+                locale === 'hi'
+                  ? '📊 मेरी लॉट देखें'
+                  : locale === 'kn'
+                    ? '📊 ನನ್ನ ಲಾಟ್‌ಗಳು'
+                    : '📊 Check My Lots',
+              action: 'REAL_CHECK_BIDS',
+            },
+          ]
+        : [
+            {
+              label:
+                locale === 'hi'
+                  ? '🌾 नई फसल बेचें'
+                  : locale === 'kn'
+                    ? '🌾 ಹೊಸ ಬೆಳೆ ಪಟ್ಟಿ ಮಾಡಿ'
+                    : '🌾 List New Crop',
+              action: 'REAL_START_LISTING',
+            },
+            {
+              label:
+                locale === 'hi'
+                  ? '📊 मेरी बोलियां देखें'
+                  : locale === 'kn'
+                    ? '📊 ನನ್ನ ಬಿಡ್‌ಗಳು'
+                    : '📊 Check My Bids',
+              action: 'REAL_CHECK_BIDS',
+            },
+          ];
+
+      await this.metaClient.sendAndRecord({
+        toPhone: storedPhone,
+        farmerName: farmerUser.displayName ?? displayName,
+        locale,
+        text: answer,
+        buttons,
+      });
       return;
     }
 
-    // Step-aware numeric input + AI NLU extraction
+    // 6. Step-aware numeric input + Multilingual AI NLU extraction
     let nextCrop = draft.cropName;
     let nextQty = draft.quantityKg;
     let nextPrice = draft.reservePricePerKg;
     let nextHours = draft.biddingDurationHours;
 
     const extracted = await this.ai.extractListingFieldsFromText({
-      text: effectiveText,
+      text: normalizedText,
       currentCrop: nextCrop,
       preferredLocale: locale,
     });
@@ -333,9 +443,13 @@ export class WhatsAppBotService {
     if (extracted.reservePricePerKg) nextPrice = extracted.reservePricePerKg;
     if (extracted.biddingDurationHours) nextHours = extracted.biddingDurationHours;
 
-    // Plain number disambiguation based on current step
-    const digitsOnly = effectiveText.replace(/[^\d]/g, '');
-    const plainNum = digitsOnly ? Number.parseInt(digitsOnly, 10) : null;
+    // Plain number disambiguation (including converted Indic digits!) based on current step
+    const digitsOnly = normalizedText.replace(/[^\d]/g, '');
+    const plainNum =
+      digitsOnly && /^[\d,\s]+$/.test(normalizedText)
+        ? Number.parseInt(digitsOnly, 10)
+        : null;
+
     if (plainNum && plainNum > 0) {
       if (draft.step === 'ASK_QTY' && !extracted.quantityKg) {
         nextQty = plainNum;
@@ -344,8 +458,15 @@ export class WhatsAppBotService {
       } else if (draft.step === 'ASK_BID_DURATION' && !extracted.biddingDurationHours) {
         nextHours = plainNum;
       }
-    } else if (!nextCrop && draft.step === 'ASK_CROP' && effectiveText.length >= 2) {
-      nextCrop = effectiveText;
+    } else if (
+      !nextCrop &&
+      draft.step === 'ASK_CROP' &&
+      normalizedText.length >= 2 &&
+      normalizedText.length <= 45 &&
+      normalizedText.split(/\s+/).length <= 5 &&
+      !isFarmerQuestionOrDoubt(normalizedText)
+    ) {
+      nextCrop = normalizedText;
     }
 
     const updatedDraft = await this.prisma.marketListingDraft.update({
@@ -359,7 +480,6 @@ export class WhatsAppBotService {
       },
     });
 
-    // If farmer already attached media earlier and just finished answering the last question, submit now!
     if (
       updatedDraft.cropName &&
       updatedDraft.quantityKg &&
@@ -379,18 +499,25 @@ export class WhatsAppBotService {
         biddingDurationHours: updatedDraft.biddingDurationHours,
         mediaBase64: updatedDraft.mediaUrl,
         mediaMimeType: updatedDraft.mediaMimeType ?? 'image/jpeg',
+        preferredLocale: locale,
       });
 
       if (submission.outcome === 'QUEUED_FOR_INSPECTOR') {
+        const queuedReply = buildMediaQueuedReply(locale, {
+          cropName: updatedDraft.cropName,
+          quantityKg: updatedDraft.quantityKg,
+          reservePricePerKg: updatedDraft.reservePricePerKg,
+          biddingDurationHours: updatedDraft.biddingDurationHours,
+          aiGrade: submission.aiAdvisory.grade,
+          farmerExplanation: submission.aiAdvisory.farmerExplanation,
+          mediaKind: updatedDraft.mediaType === 'VIDEO' ? 'video' : 'photo',
+        });
         await this.metaClient.sendAndRecord({
           toPhone: storedPhone,
           farmerName: farmerUser.displayName ?? displayName,
           locale,
-          text:
-            `✅ *All Details Complete — Sent to Human Quality Inspector!*\n` +
-            `• *Crop:* ${updatedDraft.cropName} (${updatedDraft.quantityKg.toLocaleString('en-IN')} kg @ ₹${updatedDraft.reservePricePerKg}/kg • ${updatedDraft.biddingDurationHours}h window)\n\n` +
-            `We will message you here as soon as the Human Inspector approves your crop media!`,
-          buttons: [{ label: '📊 Check My Lots', action: 'REAL_CHECK_BIDS' }],
+          text: queuedReply.text,
+          buttons: queuedReply.buttons,
         });
         return;
       }
@@ -414,11 +541,25 @@ export class WhatsAppBotService {
   ): Promise<void> {
     if (action.startsWith('LOCALE:')) {
       const nextLoc = normalizeDemoLocale(action.slice('LOCALE:'.length));
-      await this.prisma.marketListingDraft.update({
-        where: { id: draftId },
-        data: { preferredLocale: nextLoc },
-      });
+      await Promise.all([
+        this.prisma.marketListingDraft.update({
+          where: { id: draftId },
+          data: { preferredLocale: nextLoc },
+        }),
+        this.prisma.whatsAppConversation.updateMany({
+          where: { phoneNumber: storedPhone },
+          data: { preferredLocale: nextLoc },
+        }),
+      ]);
       await this.sendWelcomeMenu(storedPhone, farmerName, nextLoc);
+      return;
+    }
+
+    if (action === 'REAL_CONTINUE_DRAFT') {
+      const currentDraft = await this.prisma.marketListingDraft.findUniqueOrThrow({
+        where: { id: draftId },
+      });
+      await this.promptNextMissingField(storedPhone, farmerName, locale, currentDraft);
       return;
     }
 
@@ -493,23 +634,13 @@ export class WhatsAppBotService {
         actorPhoneOrUserId: { userId: farmerUserId, phoneNumber: storedPhone },
         decision: 'CONFIRM',
       });
+      const reply = buildLotPublishedLiveReply(locale, published);
       await this.metaClient.sendAndRecord({
         toPhone: storedPhone,
         farmerName,
         locale,
-        text:
-          `🟢 *Confirmed! Your Lot Is Now LIVE for Buyers!*\n` +
-          `• *Crop:* ${published.cropName} (${published.quantityKg.toLocaleString('en-IN')} kg)\n` +
-          `• *Reserve Price:* ₹${published.reservePricePerKg}/kg\n` +
-          `• *Bidding Timer:* ${published.biddingDurationHours} Hours\n\n` +
-          `All buyer bids will arrive here with *Anonymous Buyer IDs* + *Best Net Payout* advice after all transport & fee costs.`,
-        buttons: [
-          { label: '📊 Check Bids', action: 'REAL_CHECK_BIDS' },
-          {
-            label: '🚪 Sell Elsewhere (₹0)',
-            action: `REAL_WITHDRAW:${published.id}`,
-          },
-        ],
+        text: reply.text,
+        buttons: reply.buttons,
       });
       return;
     }
@@ -524,12 +655,13 @@ export class WhatsAppBotService {
         actorPhoneOrUserId: { userId: farmerUserId, phoneNumber: storedPhone },
         decision: 'CANCEL',
       });
+      const reply = buildLotCancelledBeforePublishReply(locale, cancelled.cropName);
       await this.metaClient.sendAndRecord({
         toPhone: storedPhone,
         farmerName,
         locale,
-        text: `🛑 Cancelled before publication (*${cancelled.cropName}*). Your crop was NOT listed and ₹0 fee applies.`,
-        buttons: [{ label: '🌾 List New Crop', action: 'REAL_START_LISTING' }],
+        text: reply.text,
+        buttons: reply.buttons,
       });
       return;
     }
@@ -543,21 +675,20 @@ export class WhatsAppBotService {
         decision: 'ACCEPT_BID',
         bidId,
       });
+      const reply = buildBidAcceptedReply(locale, {
+        cropName: accepted.listing.cropName,
+        quantityKg: accepted.listing.quantityKg,
+        aliasCode: accepted.order?.aliasCode ?? 'Verified Buyer',
+        pricePerKg: accepted.order?.pricePerKg ?? 0,
+        netFarmerPayout: accepted.order?.netFarmerPayout ?? 0,
+        orderId: accepted.order?.id ?? 'order',
+      });
       await this.metaClient.sendAndRecord({
         toPhone: storedPhone,
         farmerName,
         locale,
-        text:
-          `🎉 *Bid Accepted & Bidding Closed!*\n` +
-          `• *Crop:* ${accepted.listing.cropName} (${accepted.listing.quantityKg.toLocaleString('en-IN')} kg)\n` +
-          `• *Selected Buyer:* ${accepted.order?.aliasCode}\n` +
-          `• *Winning Price:* ₹${accepted.order?.pricePerKg}/kg\n` +
-          `• *Net Cash In-Hand:* *${formatInr(accepted.order?.netFarmerPayout ?? 0)}*\n\n` +
-          `Order #${accepted.order?.id.slice(0, 8)} is now locked for settlement.`,
-        buttons: [
-          { label: '📊 View My Lots', action: 'REAL_CHECK_BIDS' },
-          { label: '🌾 List Another Crop', action: 'REAL_START_LISTING' },
-        ],
+        text: reply.text,
+        buttons: reply.buttons,
       });
       return;
     }
@@ -569,14 +700,13 @@ export class WhatsAppBotService {
         actorPhoneOrUserId: { userId: farmerUserId, phoneNumber: storedPhone },
         decision: 'WITHDRAW_SELL_ELSEWHERE',
       });
+      const reply = buildLotWithdrawnReply(locale, withdrawn.listing.cropName);
       await this.metaClient.sendAndRecord({
         toPhone: storedPhone,
         farmerName,
         locale,
-        text:
-          `🚪 *Bidding Closed Early — Chose No One (₹0 Penalty)*\n` +
-          `Your lot (*${withdrawn.listing.cropName}*) has been withdrawn so you are 100% free to sell elsewhere.`,
-        buttons: [{ label: '🌾 List New Crop', action: 'REAL_START_LISTING' }],
+        text: reply.text,
+        buttons: reply.buttons,
       });
     }
   }
@@ -603,9 +733,7 @@ export class WhatsAppBotService {
         toPhone: storedPhone,
         farmerName,
         locale,
-        text:
-          prompt.text +
-          '\n\n_(💡 Tip: You can also type or send a voice note in English, Hindi, or Kannada — e.g. "1500 kg Byadgi chilli, ₹185/kg, 6 hours"!)_',
+        text: prompt.text + buildAskCropTipSuffix(locale),
         buttons: prompt.buttons,
       });
       return;
@@ -669,17 +797,18 @@ export class WhatsAppBotService {
       data: { step: 'ASK_MEDIA' },
     });
 
+    const mediaPrompt = buildRealAskMediaReply(locale, {
+      cropName: draft.cropName,
+      quantityKg: draft.quantityKg,
+      reservePricePerKg: draft.reservePricePerKg,
+      biddingDurationHours: draft.biddingDurationHours,
+    });
     await this.metaClient.sendAndRecord({
       toPhone: storedPhone,
       farmerName,
       locale,
-      text:
-        `📸🎥 *Step 5/5 — Send a Real Photo or Video of Your Crop*\n` +
-        `• *Crop:* ${draft.cropName}\n` +
-        `• *Quantity:* ${draft.quantityKg.toLocaleString('en-IN')} kg\n` +
-        `• *Reserve Price:* ₹${draft.reservePricePerKg}/kg\n` +
-        `• *Bidding Window:* ${draft.biddingDurationHours} Hours`,
-      buttons: [{ label: 'Upload Media', action: 'UPLOAD_MEDIA:VIDEO_AND_PHOTO' }],
+      text: mediaPrompt.text,
+      buttons: mediaPrompt.buttons,
     });
   }
 
@@ -698,13 +827,34 @@ export class WhatsAppBotService {
           : `🌾 *Namaste ${farmerName}! Welcome to Krishi Saathi Marketplace.*\n\n` +
             `List your harvest directly from WhatsApp (via buttons, text, or voice note in English / हिन्दी / ಕನ್ನಡ), get verified by our *Human Quality Inspector* (with AI grade assistance), confirm before going LIVE, and compare *Anonymous Buyer Bids* ranked by Net Cash In-Hand!`;
 
+    // Cycle cleanly EN -> HI -> KN -> EN OR use language switcher bar on /farmer
+    const nextLocaleButton: EngineButton =
+      locale === 'en'
+        ? { label: '🌐 हिन्दी', action: 'LOCALE:hi' }
+        : locale === 'hi'
+          ? { label: '🌐 ಕನ್ನಡ', action: 'LOCALE:kn' }
+          : { label: '🌐 English', action: 'LOCALE:en' };
+
     const buttons: EngineButton[] = [
-      { label: '🌾 List New Crop', action: 'REAL_START_LISTING' },
-      { label: '📊 Check My Bids', action: 'REAL_CHECK_BIDS' },
       {
-        label: locale === 'hi' ? '🌐 English' : '🌐 हिन्दी / ಕನ್ನಡ',
-        action: locale === 'hi' ? 'LOCALE:en' : locale === 'kn' ? 'LOCALE:en' : 'LOCALE:hi',
+        label:
+          locale === 'hi'
+            ? '🌾 नई फसल बेचें'
+            : locale === 'kn'
+              ? '🌾 ಹೊಸ ಬೆಳೆ ಪಟ್ಟಿ ಮಾಡಿ'
+              : '🌾 List New Crop',
+        action: 'REAL_START_LISTING',
       },
+      {
+        label:
+          locale === 'hi'
+            ? '📊 मेरी बोलियां देखें'
+            : locale === 'kn'
+              ? '📊 ನನ್ನ ಬಿಡ್‌ಗಳು'
+              : '📊 Check My Bids',
+        action: 'REAL_CHECK_BIDS',
+      },
+      nextLocaleButton,
     ];
 
     return this.metaClient.sendAndRecord({
@@ -732,12 +882,25 @@ export class WhatsAppBotService {
     });
 
     if (rawLots.length === 0) {
+      const emptyText =
+        locale === 'hi'
+          ? '📋 अभी आपकी कोई सक्रिय फसल लॉट नहीं है। अपनी पहली फसल बेचने के लिए नीचे दबाएं!'
+          : locale === 'kn'
+            ? '📋 ನಿಮ್ಮ ಯಾವುದೇ ಸಕ್ರಿಯ ಬೆಳೆ ಲಾಟ್‌ಗಳಿಲ್ಲ. ಮೊದಲ ಬೆಳೆ ಸೇರಿಸಲು ಕೆಳಗೆ ಒತ್ತಿ!'
+            : '📋 You do not have any active crop lots yet. Tap below to list your first harvest!';
+      const btnLabel =
+        locale === 'hi'
+          ? '🌾 नई फसल बेचें'
+          : locale === 'kn'
+            ? '🌾 ಹೊಸ ಬೆಳೆ ಪಟ್ಟಿ ಮಾಡಿ'
+            : '🌾 List New Crop';
+
       await this.metaClient.sendAndRecord({
         toPhone: storedPhone,
         farmerName,
         locale,
-        text: '📋 You do not have any active crop lots yet. Tap below to list your first harvest!',
-        buttons: [{ label: '🌾 List New Crop', action: 'REAL_START_LISTING' }],
+        text: emptyText,
+        buttons: [{ label: btnLabel, action: 'REAL_START_LISTING' }],
       });
       return;
     }
@@ -747,34 +910,75 @@ export class WhatsAppBotService {
       const lot = this.marketplace.formatFarmerListing(raw);
       if (lot.status === MarketListingStatus.AWAITING_FARMER_CONFIRMATION) {
         buttons.push({
-          label: `✅ Put ${lot.cropName.split(' ')[0]} LIVE`,
+          label:
+            locale === 'hi'
+              ? `✅ ${lot.cropName.split(' ')[0]} LIVE करें`
+              : locale === 'kn'
+                ? `✅ ${lot.cropName.split(' ')[0]} LIVE ಮಾಡಿ`
+                : `✅ Put ${lot.cropName.split(' ')[0]} LIVE`,
           action: `REAL_CONFIRM_PUBLISH:${lot.id}`,
         });
       } else if (lot.status === MarketListingStatus.LIVE_FOR_BIDS && lot.bestBid) {
         buttons.push({
-          label: `⭐ Accept ${lot.bestBid.aliasCode.replace('Verified Buyer ', '')}`,
+          label:
+            locale === 'hi'
+              ? `⭐ स्वीकारें ${lot.bestBid.aliasCode.replace('Verified Buyer ', '')}`
+              : locale === 'kn'
+                ? `⭐ ಒಪ್ಪಿ ${lot.bestBid.aliasCode.replace('Verified Buyer ', '')}`
+                : `⭐ Accept ${lot.bestBid.aliasCode.replace('Verified Buyer ', '')}`,
           action: `REAL_ACCEPT_BID:${lot.id}:${lot.bestBid.id}`,
         });
       }
 
       const bidInfo = lot.bestBid
-        ? `${lot.bids.length} Bid(s) • ⭐ Best: *${lot.bestBid.aliasCode}* → Net *${formatInr(lot.bestBid.netFarmerPayout)}*`
+        ? locale === 'hi'
+          ? `${lot.bids.length} बोली • ⭐ सर्वोत्तम: *${lot.bestBid.aliasCode}* → शुद्ध *${formatInr(lot.bestBid.netFarmerPayout)}*`
+          : locale === 'kn'
+            ? `${lot.bids.length} ಬಿಡ್ • ⭐ ಉತ್ತಮ: *${lot.bestBid.aliasCode}* → ನಿವ್ವಳ *${formatInr(lot.bestBid.netFarmerPayout)}*`
+            : `${lot.bids.length} Bid(s) • ⭐ Best: *${lot.bestBid.aliasCode}* → Net *${formatInr(lot.bestBid.netFarmerPayout)}*`
         : lot.status === MarketListingStatus.PENDING_INSPECTOR_REVIEW
-          ? '⏳ Pending Human Inspector Review'
+          ? locale === 'hi'
+            ? '⏳ मानव निरीक्षक की जांच लंबित'
+            : locale === 'kn'
+              ? '⏳ ಮಾನವ ಅಧಿಕಾರಿ ಪರಿಶೀಲನೆ ಬಾಕಿ ಇದೆ'
+              : '⏳ Pending Human Inspector Review'
           : lot.status === MarketListingStatus.AWAITING_FARMER_CONFIRMATION
-            ? '✅ Approved by Inspector — Waiting for Your YES to Go LIVE'
-            : 'No bids yet';
+            ? locale === 'hi'
+              ? '✅ निरीक्षक द्वारा पास — LIVE करने की आपकी अनुमति बाकी'
+              : locale === 'kn'
+                ? '✅ ಅಧಿಕಾರಿ ಅನುಮೋದಿಸಿದ್ದಾರೆ — LIVE ಮಾಡಲು ನಿಮ್ಮ ಒಪ್ಪಿಗೆ ಬಾಕಿ'
+                : '✅ Approved by Inspector — Waiting for Your YES to Go LIVE'
+            : locale === 'hi'
+              ? 'अभी कोई बोली नहीं'
+              : locale === 'kn'
+                ? 'ಇನ್ನೂ ಯಾವುದೇ ಬಿಡ್ ಇಲ್ಲ'
+                : 'No bids yet';
 
       return `• *${lot.cropName}* (${lot.quantityKg} kg) — ${lot.status.replace(/_/g, ' ')}\n  ${bidInfo}`;
     });
 
-    buttons.push({ label: '🌾 List New Crop', action: 'REAL_START_LISTING' });
+    buttons.push({
+      label:
+        locale === 'hi'
+          ? '🌾 नई फसल बेचें'
+          : locale === 'kn'
+            ? '🌾 ಹೊಸ ಬೆಳೆ ಸೇರಿಸಿ'
+            : '🌾 List New Crop',
+      action: 'REAL_START_LISTING',
+    });
+
+    const header =
+      locale === 'hi'
+        ? '📊 *आपकी फसल लॉट और गुप्त बोलियां:*'
+        : locale === 'kn'
+          ? '📊 *ನಿಮ್ಮ ಬೆಳೆ ಲಾಟ್‌ಗಳು ಮತ್ತು ಅನಾಮಧೇಯ ಬಿಡ್‌ಗಳು:*'
+          : '📊 *Your Harvest Lots & Anonymous Bids:*';
 
     await this.metaClient.sendAndRecord({
       toPhone: storedPhone,
       farmerName,
       locale,
-      text: `📊 *Your Harvest Lots & Anonymous Bids:*\n\n${lines.join('\n\n')}`,
+      text: `${header}\n\n${lines.join('\n\n')}`,
       buttons: buttons.slice(0, 3),
     });
   }

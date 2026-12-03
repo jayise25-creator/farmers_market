@@ -1,6 +1,9 @@
 import {
   AiService,
+  buildDeterministicFaqReply,
   deterministicExtractFromText,
+  isFarmerQuestionOrDoubt,
+  normalizeIndicDigits,
 } from '../../src/modules/ai/ai.service';
 
 describe('AiService advisory crop grading and multilingual extraction', () => {
@@ -176,5 +179,72 @@ describe('AiService advisory crop grading and multilingual extraction', () => {
       if (origGoogleKey === undefined) delete process.env.GOOGLE_API_KEY;
       else process.env.GOOGLE_API_KEY = origGoogleKey;
     }
+  });
+
+  it('parses Devanagari & Kannada numerals, Hinglish/Kanglish, and 20+ Indian crops accurately', () => {
+    expect(normalizeIndicDigits('१५०० किलो और ೧೨೦೦ ಕೆಜಿ')).toBe(
+      '1500 किलो और 1200 ಕೆಜಿ',
+    );
+
+    const hiDevanagari = deterministicExtractFromText(
+      'मेरे पास १५ क्विंटल ब्याडगी मिर्च है भाव १८५ रुपये ६ घंटे',
+    );
+    expect(hiDevanagari).toEqual({
+      cropName: 'Byadgi Dry Red Chilli (Grade A)',
+      quantityKg: 1500,
+      reservePricePerKg: 185,
+      biddingDurationHours: 6,
+      detectedLocale: 'hi',
+    });
+
+    const hinglishTomato = deterministicExtractFromText(
+      'Mere paas 800 kg tamatar hai rate 30 rs/kg 12 ghante',
+    );
+    expect(hinglishTomato).toEqual({
+      cropName: 'Fresh Hybrid Tomato',
+      quantityKg: 800,
+      reservePricePerKg: 30,
+      biddingDurationHours: 12,
+      detectedLocale: 'hi',
+    });
+
+    const knKannadaDigits = deterministicExtractFromText(
+      'ನನ್ನ ಬಳಿ ೧೨೦೦ ಕೆಜಿ ನಾಸಿಕ್ ಈರುಳ್ಳಿ ಇದೆ ಬೆಲೆ ೩೮ ರೂ ೧೨ ಗಂಟೆ',
+    );
+    expect(knKannadaDigits).toEqual({
+      cropName: 'Nashik Red Onion (55mm+ Export)',
+      quantityKg: 1200,
+      reservePricePerKg: 38,
+      biddingDurationHours: 12,
+      detectedLocale: 'kn',
+    });
+  });
+
+  it('detects farmer questions across EN/HI/KN and returns relevant domain-grounded answers instead of treating questions as crop names', () => {
+    expect(
+      isFarmerQuestionOrDoubt('What happens if I do not like any buyer bids?'),
+    ).toBe(true);
+    expect(
+      isFarmerQuestionOrDoubt('अगर मुझे कोई भी बोली पसंद नहीं आए तो क्या होगा?'),
+    ).toBe(true);
+    expect(
+      isFarmerQuestionOrDoubt('ಬಿಡ್ ಇಷ್ಟವಾಗದಿದ್ದರೆ ಏನು ಮಾಡುವುದು?'),
+    ).toBe(true);
+    expect(
+      isFarmerQuestionOrDoubt('1500 kg Byadgi chilli ₹185/kg 6 hours'),
+    ).toBe(false);
+
+    expect(
+      buildDeterministicFaqReply(
+        'What happens if I do not like any buyer bids?',
+        'en',
+      ),
+    ).toContain('₹0 Penalty');
+    expect(
+      buildDeterministicFaqReply('कमीशन और किराया कितना लगता है?', 'hi'),
+    ).toContain('1.5%');
+    expect(
+      buildDeterministicFaqReply('ಬಿಡ್ ಇಷ್ಟವಾಗದಿದ್ದರೆ ಏನು ಮಾಡುವುದು?', 'kn'),
+    ).toContain('₹0');
   });
 });
