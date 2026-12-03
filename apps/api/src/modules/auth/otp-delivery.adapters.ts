@@ -4,7 +4,9 @@ import { OtpDeliveryPort } from './otp-delivery.port';
 @Injectable()
 export class UnconfiguredOtpDeliveryAdapter implements OtpDeliveryPort {
   async deliver(): Promise<void> {
-    throw new ServiceUnavailableException('OTP delivery is not configured.');
+    throw new ServiceUnavailableException(
+      'SMS OTP delivery is not configured. Please set FAST2SMS_API_KEY in server environment variables.',
+    );
   }
 }
 
@@ -28,32 +30,17 @@ export class TestOtpCaptureAdapter implements OtpDeliveryPort {
 export class ConsoleDevOtpDeliveryAdapter implements OtpDeliveryPort {
   private readonly logger = new Logger(ConsoleDevOtpDeliveryAdapter.name);
   private readonly testMessages = new Map<string, string>();
-  private readonly pilotMessages = new Map<string, { code: string; expiresAt: number }>();
 
   async deliver(input: { phoneNumber: string; code: string; challengeId: string }): Promise<void> {
     if (process.env.NODE_ENV === 'production') {
       throw new ServiceUnavailableException('Console OTP delivery is disabled in production.');
     }
-    this.logger.log(`[DEV OTP] challengeId=${input.challengeId} phoneLast4=${input.phoneNumber.slice(-4)} code=${input.code}`);
+    this.logger.log(
+      `[DEV OTP] challengeId=${input.challengeId} phoneLast4=${input.phoneNumber.slice(-4)} code=${input.code}`,
+    );
     if (process.env.NODE_ENV === 'test') {
       this.testMessages.set(input.challengeId, input.code);
     }
-    if (process.env.ENABLE_PILOT_OTP === 'true') {
-      this.pilotMessages.set(input.challengeId, {
-        code: input.code,
-        expiresAt: Date.now() + 10 * 60 * 1000,
-      });
-    }
-  }
-
-  peekPilotCode(challengeId: string): string | undefined {
-    if (process.env.ENABLE_PILOT_OTP !== 'true') return undefined;
-    const entry = this.pilotMessages.get(challengeId);
-    if (!entry || entry.expiresAt <= Date.now()) {
-      this.pilotMessages.delete(challengeId);
-      return undefined;
-    }
-    return entry.code;
   }
 
   takeTestCode(challengeId: string): string | undefined {
@@ -70,28 +57,102 @@ export class ConsoleDevOtpDeliveryAdapter implements OtpDeliveryPort {
   }
 }
 
+/**
+ * Extracts a 10-digit Indian mobile number from E.164 (`+918260689877` -> `8260689877`).
+ */
+export function extractIndianMobile10Digits(phoneNumber: string): string {
+  const digits = phoneNumber.replace(/[^\d]/g, '');
+  if (digits.length === 12 && digits.startsWith('91')) {
+    return digits.slice(2);
+  }
+  if (digits.length === 10) {
+    return digits;
+  }
+  return digits;
+}
+
 @Injectable()
-export class WhatsAppAndPilotOtpDeliveryAdapter implements OtpDeliveryPort {
-  private readonly logger = new Logger(WhatsAppAndPilotOtpDeliveryAdapter.name);
-  private readonly pilotMessages = new Map<string, { code: string; expiresAt: number }>();
+export class Fast2SmsAndWhatsAppOtpDeliveryAdapter implements OtpDeliveryPort {
+  private readonly logger = new Logger(Fast2SmsAndWhatsAppOtpDeliveryAdapter.name);
 
   async deliver(input: { phoneNumber: string; code: string; challengeId: string }): Promise<void> {
-    const accessToken = (process.env.WHATSAPP_ACCESS_TOKEN ?? '').trim();
-    const phoneNumberId = (process.env.WHATSAPP_PHONE_NUMBER_ID ?? '').trim();
-    const pilotEnabled = process.env.ENABLE_PILOT_OTP === 'true';
+    const fast2SmsKey = (process.env.FAST2SMS_API_KEY ?? '').trim();
+    const waAccessToken = (process.env.WHATSAPP_ACCESS_TOKEN ?? '').trim();
+    const waPhoneNumberId = (process.env.WHATSAPP_PHONE_NUMBER_ID ?? '').trim();
 
-    if (!accessToken && !phoneNumberId && !pilotEnabled) {
-      throw new ServiceUnavailableException('OTP delivery is not configured.');
+    if (!fast2SmsKey && !(waAccessToken && waPhoneNumberId)) {
+      throw new ServiceUnavailableException(
+        'OTP delivery is not configured. Add FAST2SMS_API_KEY in Railway Variables to send real SMS OTPs.',
+      );
     }
 
-    if (pilotEnabled) {
-      this.pilotMessages.set(input.challengeId, {
-        code: input.code,
-        expiresAt: Date.now() + 10 * 60 * 1000,
-      });
+    let delivered = false;
+    let lastProviderError = '';
+
+    // 1. Primary: Real SMS via Fast2SMS bulkV2 API
+    if (fast2SmsKey) {
+      const mobile10 = extractIndianMobile10Digits(input.phoneNumber);
+      const route = ((process.env.FAST2SMS_ROUTE ?? '').trim() || 'q').toLowerCase();
+
+      const bodyPayload: Record<string, unknown> =
+        route === 'otp'
+          ? {
+              route: 'otp',
+              variables_values: input.code,
+              numbers: mobile10,
+            }
+          : route === 'dlt'
+            ? {
+                route: 'dlt',
+                sender_id: (process.env.FAST2SMS_DLT_SENDER_ID ?? '').trim(),
+                message: (process.env.FAST2SMS_DLT_TEMPLATE_ID ?? '').trim(),
+                variables_values: input.code,
+                numbers: mobile10,
+              }
+            : {
+                route: 'q',
+                message: `Your Krishi Saathi login OTP is ${input.code}. Valid for 10 minutes. Do not share this code with anyone.`,
+                numbers: mobile10,
+              };
+
+      try {
+        const res = await fetch('https://www.fast2sms.com/dev/bulkV2', {
+          method: 'POST',
+          headers: {
+            // Fast2SMS requires the bare API key in Authorization (NO "Bearer " prefix)
+            Authorization: fast2SmsKey,
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          },
+          body: JSON.stringify(bodyPayload),
+        });
+
+        const data = (await res.json().catch(() => ({}))) as {
+          return?: boolean;
+          message?: string | string[];
+        };
+
+        if (res.ok && data.return === true) {
+          delivered = true;
+        } else {
+          const providerMsg = Array.isArray(data.message)
+            ? data.message.join(', ')
+            : data.message || `Fast2SMS HTTP ${res.status}`;
+          lastProviderError = providerMsg;
+          this.logger.warn(
+            `Fast2SMS OTP rejected for phoneLast4=${input.phoneNumber.slice(-4)}: ${providerMsg}`,
+          );
+        }
+      } catch (err) {
+        lastProviderError = err instanceof Error ? err.message : 'Fast2SMS network error';
+        this.logger.warn(
+          `Fast2SMS network error for phoneLast4=${input.phoneNumber.slice(-4)}: ${lastProviderError}`,
+        );
+      }
     }
 
-    if (accessToken && phoneNumberId) {
+    // 2. Secondary / Optional: Meta WhatsApp Cloud API
+    if (!delivered && waAccessToken && waPhoneNumberId) {
       const version = (process.env.WHATSAPP_GRAPH_VERSION ?? 'v21.0').trim();
       const toDigits = input.phoneNumber.replace(/[^\d]/g, '');
       const templateName = (process.env.WHATSAPP_OTP_TEMPLATE_NAME ?? '').trim();
@@ -124,39 +185,31 @@ export class WhatsAppAndPilotOtpDeliveryAdapter implements OtpDeliveryPort {
 
       try {
         const res = await fetch(
-          `https://graph.facebook.com/${version}/${phoneNumberId}/messages`,
+          `https://graph.facebook.com/${version}/${waPhoneNumberId}/messages`,
           {
             method: 'POST',
             headers: {
-              Authorization: `Bearer ${accessToken}`,
+              Authorization: `Bearer ${waAccessToken}`,
               'Content-Type': 'application/json',
             },
             body: JSON.stringify(payload),
           },
         );
-        if (!res.ok && !pilotEnabled) {
-          throw new ServiceUnavailableException('WhatsApp OTP delivery failed.');
+        if (res.ok) {
+          delivered = true;
+        } else {
+          lastProviderError = lastProviderError || `WhatsApp HTTP ${res.status}`;
         }
       } catch (err) {
-        this.logger.warn(
-          `WhatsApp OTP send warning for phoneLast4=${input.phoneNumber.slice(-4)}: ${
-            err instanceof Error ? err.message : 'network error'
-          }`,
-        );
-        if (!pilotEnabled) {
-          throw new ServiceUnavailableException('WhatsApp OTP delivery failed.');
-        }
+        lastProviderError =
+          lastProviderError || (err instanceof Error ? err.message : 'WhatsApp network error');
       }
     }
-  }
 
-  peekPilotCode(challengeId: string): string | undefined {
-    if (process.env.ENABLE_PILOT_OTP !== 'true') return undefined;
-    const entry = this.pilotMessages.get(challengeId);
-    if (!entry || entry.expiresAt <= Date.now()) {
-      this.pilotMessages.delete(challengeId);
-      return undefined;
+    if (!delivered) {
+      throw new ServiceUnavailableException(
+        `Unable to send SMS OTP (${lastProviderError || 'provider rejected request'}).`,
+      );
     }
-    return entry.code;
   }
 }

@@ -25,7 +25,6 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { ApiClientError } from '@/lib/api/client';
 import {
-  getPilotOtpCode,
   type LoginRole,
   requestOtp,
   verifyOtp,
@@ -87,9 +86,6 @@ export default function LoginPage() {
   const [normalizedPhone, setNormalizedPhone] = React.useState('');
   const [challengeId, setChallengeId] = React.useState<string | null>(null);
   const [code, setCode] = React.useState('');
-  const [pilotCodePreview, setPilotCodePreview] = React.useState<string | null>(
-    null,
-  );
   const [submitting, setSubmitting] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [info, setInfo] = React.useState<string | null>(null);
@@ -101,7 +97,6 @@ export default function LoginPage() {
     event.preventDefault();
     setError(null);
     setInfo(null);
-    setPilotCodePreview(null);
     setSubmitting(true);
 
     const formatted = normalizeE164Phone(phoneNumber.trim());
@@ -110,23 +105,15 @@ export default function LoginPage() {
     try {
       const challenge = await requestOtp(formatted, 'REGISTRATION');
       setChallengeId(challenge.challengeId);
-      const pilot = await getPilotOtpCode(challenge.challengeId);
-      if (pilot?.code) {
-        setPilotCodePreview(pilot.code);
-        setCode(pilot.code);
-        setInfo(
-          pilot.deliveryMode === 'WHATSAPP_AND_PILOT_PREVIEW'
-            ? `OTP sent to WhatsApp (${formatted})! Pilot code is also shown below.`
-            : `Verification code generated for ${formatted}.`,
-        );
-      } else {
-        setInfo(`Verification code sent to ${formatted}.`);
-      }
+      setCode('');
+      setInfo(
+        `A unique 6-digit OTP has been sent via SMS to ${formatted}. Enter the code received on your phone below.`,
+      );
     } catch (err) {
       setError(
         err instanceof ApiClientError
           ? err.message
-          : 'Unable to send verification code. Use +91 followed by 10 digits.',
+          : 'Unable to send SMS OTP. Use +91 followed by 10 digits.',
       );
     } finally {
       setSubmitting(false);
@@ -249,15 +236,6 @@ export default function LoginPage() {
               {info ? (
                 <Alert variant="success">
                   <AlertTitle>{info}</AlertTitle>
-                  {pilotCodePreview ? (
-                    <AlertDescription>
-                      Pilot OTP Code:{' '}
-                      <strong className="font-mono text-sm">
-                        {pilotCodePreview}
-                      </strong>{' '}
-                      (pre-filled below).
-                    </AlertDescription>
-                  ) : null}
                 </Alert>
               ) : null}
 
@@ -351,7 +329,6 @@ export default function LoginPage() {
                       onClick={() => {
                         setChallengeId(null);
                         setCode('');
-                        setPilotCodePreview(null);
                         setError(null);
                         setInfo(null);
                       }}

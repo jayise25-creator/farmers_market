@@ -8,9 +8,9 @@ import { SecurityAuditService } from './security-audit.service';
 import { OTP_DELIVERY_PORT, OtpDeliveryPort } from './otp-delivery.port';
 import {
   ConsoleDevOtpDeliveryAdapter,
+  Fast2SmsAndWhatsAppOtpDeliveryAdapter,
   TestOtpCaptureAdapter,
   UnconfiguredOtpDeliveryAdapter,
-  WhatsAppAndPilotOtpDeliveryAdapter,
 } from './otp-delivery.adapters';
 
 export function selectOtpDeliveryAdapter(
@@ -20,6 +20,9 @@ export function selectOtpDeliveryAdapter(
   env: NodeJS.ProcessEnv = process.env,
 ) {
   if (env.NODE_ENV === 'production') {
+    return live;
+  }
+  if (env.FAST2SMS_API_KEY && env.FAST2SMS_API_KEY.trim().length > 0 && env.NODE_ENV !== 'test') {
     return live;
   }
   if (env.ENABLE_DEV_OTP_CONSOLE === 'true') {
@@ -42,29 +45,32 @@ export function selectOtpDeliveryAdapter(
     TestOtpCaptureAdapter,
     ConsoleDevOtpDeliveryAdapter,
     UnconfiguredOtpDeliveryAdapter,
-    WhatsAppAndPilotOtpDeliveryAdapter,
+    Fast2SmsAndWhatsAppOtpDeliveryAdapter,
     {
       provide: OTP_DELIVERY_PORT,
       useFactory: (
         test: TestOtpCaptureAdapter,
         consoleDev: ConsoleDevOtpDeliveryAdapter,
         unconfigured: UnconfiguredOtpDeliveryAdapter,
-        waOrPilot: WhatsAppAndPilotOtpDeliveryAdapter,
+        smsOrWa: Fast2SmsAndWhatsAppOtpDeliveryAdapter,
       ) => {
-        const hasLiveOrPilot =
-          Boolean(process.env.WHATSAPP_ACCESS_TOKEN && process.env.WHATSAPP_PHONE_NUMBER_ID) ||
-          process.env.ENABLE_PILOT_OTP === 'true';
+        const hasRealProvider =
+          Boolean((process.env.FAST2SMS_API_KEY ?? '').trim()) ||
+          Boolean(
+            (process.env.WHATSAPP_ACCESS_TOKEN ?? '').trim() &&
+              (process.env.WHATSAPP_PHONE_NUMBER_ID ?? '').trim(),
+          );
         return selectOtpDeliveryAdapter(
           test,
           consoleDev,
-          hasLiveOrPilot ? waOrPilot : unconfigured,
+          hasRealProvider ? smsOrWa : unconfigured,
         );
       },
       inject: [
         TestOtpCaptureAdapter,
         ConsoleDevOtpDeliveryAdapter,
         UnconfiguredOtpDeliveryAdapter,
-        WhatsAppAndPilotOtpDeliveryAdapter,
+        Fast2SmsAndWhatsAppOtpDeliveryAdapter,
       ],
     },
   ],
@@ -76,7 +82,7 @@ export function selectOtpDeliveryAdapter(
     SecurityAuditService,
     TestOtpCaptureAdapter,
     ConsoleDevOtpDeliveryAdapter,
-    WhatsAppAndPilotOtpDeliveryAdapter,
+    Fast2SmsAndWhatsAppOtpDeliveryAdapter,
   ],
 })
 export class AuthModule {}

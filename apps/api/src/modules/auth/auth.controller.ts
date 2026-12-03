@@ -7,7 +7,6 @@ import { AuthRequest } from './auth.types';
 import {
   ConsoleDevOtpDeliveryAdapter,
   TestOtpCaptureAdapter,
-  WhatsAppAndPilotOtpDeliveryAdapter,
 } from './otp-delivery.adapters';
 
 class RequestOtpDto { @IsString() @Matches(/^\+[1-9]\d{7,14}$/) phoneNumber!: string; @IsEnum(OtpPurpose) purpose!: OtpPurpose; }
@@ -31,7 +30,6 @@ export class AuthController {
     private readonly auth: AuthService,
     private readonly testOtpAdapter: TestOtpCaptureAdapter,
     private readonly consoleOtpAdapter: ConsoleDevOtpDeliveryAdapter,
-    private readonly waPilotOtpAdapter: WhatsAppAndPilotOtpDeliveryAdapter,
   ) {}
   @Post('otp/challenges')
   async requestOtp(@Body() body: RequestOtpDto, @Headers('x-forwarded-for') forwardedFor: string | undefined, @Headers('user-agent') userAgent: string | undefined, @Req() request: { requestId?: string }): Promise<{ challengeId: string; expiresAt: Date }> {
@@ -47,25 +45,6 @@ export class AuthController {
       throw new NotFoundException('OTP code not found.');
     }
     return { code };
-  }
-  @Get('otp/challenges/:id/pilot-code')
-  getPilotOtpCode(@Param('id') challengeId: string): { code: string; deliveryMode: string } {
-    if (process.env.ENABLE_PILOT_OTP !== 'true') {
-      throw new NotFoundException('Not found.');
-    }
-    const code =
-      this.waPilotOtpAdapter.peekPilotCode(challengeId) ??
-      this.consoleOtpAdapter.peekPilotCode(challengeId);
-    if (!code) {
-      throw new NotFoundException('OTP code not found or expired.');
-    }
-    const waConfigured = Boolean(
-      process.env.WHATSAPP_ACCESS_TOKEN && process.env.WHATSAPP_PHONE_NUMBER_ID,
-    );
-    return {
-      code,
-      deliveryMode: waConfigured ? 'WHATSAPP_AND_PILOT_PREVIEW' : 'PILOT_PREVIEW',
-    };
   }
   @Post('otp/challenges/:id/verify')
   async verifyOtp(@Param('id') challengeId: string, @Body() body: VerifyOtpDto, @Headers('user-agent') userAgent: string | undefined, @Req() request: { requestId?: string; ip?: string }) {
@@ -87,7 +66,7 @@ export class AuthController {
   @Get('sessions') @UseGuards(AuthGuard)
   sessions(@Req() request: AuthRequest): Promise<Array<{ id: string; deviceName: string | null; createdAt: Date; lastUsedAt: Date; expiresAt: Date }>> { return this.auth.listSessions(request.auth!.userId); }
   @Delete('sessions/:id') @UseGuards(AuthGuard) @HttpCode(HttpStatus.NO_CONTENT)
-  async revokeSession(@Param('id') sessionId: string, @Req() request: AuthRequest & { requestId?: string }): Promise<void> { if (sessionId === request.auth!.sessionId) await this.auth.logout(sessionId, request.auth!.userId, request.requestId); else await this.auth.revokeOwnedSession(sessionId, request.auth!.userId, 'USER_REVOCATION', request.requestId); }
+  async revokeSession(@Param('id') sessionId: string, @Req() request: AuthRequest & { requestId?: string }): Promise<void> { if (sessionId === sessionId && sessionId === request.auth!.sessionId) await this.auth.logout(sessionId, request.auth!.userId, request.requestId); else await this.auth.revokeOwnedSession(sessionId, request.auth!.userId, 'USER_REVOCATION', request.requestId); }
   @Post('sessions/revoke-others') @UseGuards(AuthGuard) @HttpCode(HttpStatus.NO_CONTENT)
   async revokeOthers(@Req() request: AuthRequest & { requestId?: string }): Promise<void> { await this.auth.revokeOtherSessions(request.auth!.userId, request.auth!.sessionId, request.requestId); }
 }

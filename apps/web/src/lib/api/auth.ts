@@ -36,19 +36,6 @@ export async function requestOtp(
   });
 }
 
-export async function getPilotOtpCode(
-  challengeId: string,
-): Promise<{ code: string; deliveryMode: string } | null> {
-  try {
-    return await apiRequest<{ code: string; deliveryMode: string }>(
-      `/auth/otp/challenges/${encodeURIComponent(challengeId)}/pilot-code`,
-      { skipAuthRefresh: true },
-    );
-  } catch {
-    return null;
-  }
-}
-
 export async function verifyOtp(input: {
   challengeId: string;
   code: string;
