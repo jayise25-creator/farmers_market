@@ -1,8 +1,10 @@
 import {
   AiService,
   buildDeterministicFaqReply,
+  buildOffTopicPoliteReply,
   deterministicExtractFromText,
   isFarmerQuestionOrDoubt,
+  isUnrelatedOffTopicMessage,
   normalizeIndicDigits,
 } from '../../src/modules/ai/ai.service';
 
@@ -292,5 +294,44 @@ describe('AiService advisory crop grading and multilingual extraction', () => {
     expect(res.model).toBe('gemini-3.5-flash-lite');
     expect(res.autoAction).toBe('REQUEST_REUPLOAD');
     expect(res.detectedCrop).toBe('Mountain Valley Landscape');
+  });
+
+  it('handles unrelated off-topic questions and marketplace FAQs locally with ZERO Gemini API calls (0 credits used)', async () => {
+    process.env.GEMINI_API_KEY = 'AQ.test-auth-key-12345';
+    const mockFetch = jest.fn();
+    global.fetch = mockFetch as unknown as typeof fetch;
+
+    const ai = new AiService(mockPrisma as never);
+
+    expect(isUnrelatedOffTopicMessage('Who won the cricket match today?')).toBe(true);
+    expect(isUnrelatedOffTopicMessage('Tell me a funny joke')).toBe(true);
+    expect(isUnrelatedOffTopicMessage('Write Python code for sorting')).toBe(true);
+    expect(isUnrelatedOffTopicMessage('आज मौसम कैसा है?')).toBe(true);
+    expect(isUnrelatedOffTopicMessage('1500 kg Byadgi chilli ₹185/kg 6 hours')).toBe(false);
+    expect(isUnrelatedOffTopicMessage('Can buyers see my phone number?')).toBe(false);
+
+    const offTopicAnswer = await ai.answerFarmerQuestion({
+      question: 'Who won the cricket match today?',
+      locale: 'en',
+    });
+    expect(offTopicAnswer).toBe(buildOffTopicPoliteReply('en'));
+
+    const faqAnswer = await ai.answerFarmerQuestion({
+      question: 'Can buyers see my phone number or name before I accept a bid?',
+      locale: 'en',
+    });
+    expect(faqAnswer).toContain('Mutual Anonymity');
+
+    await ai.extractListingFieldsFromText({
+      text: 'Who won the cricket match today?',
+      preferredLocale: 'en',
+    });
+    await ai.extractListingFieldsFromText({
+      text: '1500 kg Byadgi chilli ₹185/kg 6 hours',
+      preferredLocale: 'en',
+    });
+
+    // Zero Gemini API calls spent across off-topic, FAQ, and standard crop listings!
+    expect(mockFetch).not.toHaveBeenCalled();
   });
 });

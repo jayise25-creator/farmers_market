@@ -113,6 +113,31 @@ async function fileToOptimizedDataUrl(file: File): Promise<{
   });
 }
 
+function cleanInboundDisplayText(raw: string): string {
+  const t = raw.trim();
+  if (t === '[IMAGE]') return '📷 Crop Photo Attached';
+  if (t === '[VIDEO]') return '🎥 Crop Video Attached';
+  if (t === '[AUDIO]') return '🎤 Voice Note Sent';
+  if (t.startsWith('[Button] ')) {
+    const act = t.slice('[Button] '.length).trim();
+    if (act === 'LOCALE:en') return '🌐 English';
+    if (act === 'LOCALE:hi') return '🌐 हिन्दी';
+    if (act === 'LOCALE:kn') return '🌐 ಕನ್ನಡ';
+    if (act === 'REAL_START_LISTING' || act === 'START_GUIDED_LISTING') {
+      return '🌾 List New Crop';
+    }
+    if (act === 'REAL_CHECK_BIDS' || act === 'CHECK_BIDS') {
+      return '📊 Check My Bids';
+    }
+    if (act.startsWith('SELECT_CROP:')) return `🌾 ${act.slice('SELECT_CROP:'.length)}`;
+    if (act.startsWith('SELECT_QTY:')) return `📦 ${act.slice('SELECT_QTY:'.length)} kg`;
+    if (act.startsWith('SELECT_PRICE:')) return `💰 ₹${act.slice('SELECT_PRICE:'.length)}/kg`;
+    if (act.startsWith('SET_DURATION:')) return `⏱️ ${act.slice('SET_DURATION:'.length)} Hours`;
+    return act;
+  }
+  return raw;
+}
+
 export default function FarmerWhatsAppHandoffPage() {
   const [farmerPhone, setFarmerPhone] = React.useState('+919845012345');
   const [farmerName, setFarmerName] = React.useState('Basavaraj Patil');
@@ -120,6 +145,7 @@ export default function FarmerWhatsAppHandoffPage() {
   const [waStatus, setWaStatus] = React.useState<MetaWhatsAppStatus | null>(null);
   const [chatText, setChatText] = React.useState('');
   const [busy, setBusy] = React.useState(false);
+  const busyRef = React.useRef(false);
   const [geminiKeyInput, setGeminiKeyInput] = React.useState('');
   const [connectingKey, setConnectingKey] = React.useState(false);
   const [notice, setNotice] = React.useState<string | null>(null);
@@ -130,12 +156,15 @@ export default function FarmerWhatsAppHandoffPage() {
   const chatBottomRef = React.useRef<HTMLDivElement | null>(null);
 
   const loadThread = React.useCallback(
-    async (targetPhone?: string) => {
+    async (targetPhone?: string, allowWhileBusy = false) => {
+      if (busyRef.current && !allowWhileBusy) return;
       const normalized = normalizeFarmerPhone(targetPhone ?? farmerPhone);
       try {
         const res = await getFarmerWhatsAppThread(normalized);
-        setMessages(res.conversation?.messages ?? []);
-        setWaStatus(res.status);
+        if (!busyRef.current || allowWhileBusy) {
+          setMessages(res.conversation?.messages ?? []);
+          setWaStatus(res.status);
+        }
       } catch {
         // Silent background poll retry
       }
@@ -189,7 +218,19 @@ export default function FarmerWhatsAppHandoffPage() {
     const outboundText = chatText.trim();
     setChatText('');
     setBusy(true);
+    busyRef.current = true;
     setError(null);
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: `optimistic-${Date.now()}`,
+        direction: 'INBOUND',
+        text: outboundText,
+        buttonsJson: null,
+        deliveryStatus: 'SENDING',
+        createdAt: new Date().toISOString(),
+      },
+    ]);
     try {
       const res = await simulateRealWhatsAppInbound({
         fromPhoneNumber: normalizeFarmerPhone(farmerPhone),
@@ -205,23 +246,39 @@ export default function FarmerWhatsAppHandoffPage() {
           : 'Failed to send WhatsApp message.',
       );
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   }
 
-  async function handleButtonTap(action: string) {
+  async function handleButtonTap(action: string, label?: string) {
     if (action.startsWith('UPLOAD_MEDIA:')) {
       mediaInputRef.current?.click();
       return;
     }
     if (busy) return;
     setBusy(true);
+    busyRef.current = true;
     setError(null);
+    if (label) {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `optimistic-btn-${Date.now()}`,
+          direction: 'INBOUND',
+          text: label,
+          buttonsJson: null,
+          deliveryStatus: 'SENDING',
+          createdAt: new Date().toISOString(),
+        },
+      ]);
+    }
     try {
       const res = await simulateRealWhatsAppInbound({
         fromPhoneNumber: normalizeFarmerPhone(farmerPhone),
         profileName: farmerName.trim() || 'Farmer',
         buttonAction: action,
+        ...(label ? { text: label } : {}),
       });
       setMessages(res.conversation?.messages ?? []);
       setWaStatus(res.status);
@@ -232,6 +289,7 @@ export default function FarmerWhatsAppHandoffPage() {
           : 'Failed to process WhatsApp button tap.',
       );
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   }
@@ -245,12 +303,24 @@ export default function FarmerWhatsAppHandoffPage() {
     if (!file) return;
 
     setBusy(true);
+    busyRef.current = true;
     setError(null);
     setNotice(
       kind === 'audio'
         ? 'Transcribing voice note with Gemini 3.5 Transcribe...'
-        : 'Analyzing crop media with Gemini 4 Hydrogen Vision...',
+        : 'Analyzing crop media with Gemini Vision...',
     );
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: `optimistic-file-${Date.now()}`,
+        direction: 'INBOUND',
+        text: kind === 'audio' ? `🎤 ${file.name}` : `📷 ${file.name}`,
+        buttonsJson: null,
+        deliveryStatus: 'SENDING',
+        createdAt: new Date().toISOString(),
+      },
+    ]);
 
     try {
       const prepared = await fileToOptimizedDataUrl(file);
@@ -271,6 +341,7 @@ export default function FarmerWhatsAppHandoffPage() {
           : 'Failed to upload media to WhatsApp bot.',
       );
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   }
@@ -473,7 +544,9 @@ export default function FarmerWhatsAppHandoffPage() {
                     key={loc.code}
                     type="button"
                     disabled={busy}
-                    onClick={() => void handleButtonTap(`LOCALE:${loc.code}`)}
+                    onClick={() =>
+                      void handleButtonTap(`LOCALE:${loc.code}`, `🌐 ${loc.label}`)
+                    }
                     className="rounded px-2 py-0.5 font-semibold text-emerald-50 hover:bg-emerald-700/80 disabled:opacity-50 cursor-pointer"
                   >
                     {loc.label}
@@ -518,7 +591,7 @@ export default function FarmerWhatsAppHandoffPage() {
                       }`}
                     >
                       <p className="whitespace-pre-wrap leading-relaxed">
-                        {msg.text}
+                        {isInbound ? cleanInboundDisplayText(msg.text) : msg.text}
                       </p>
                       <div className="mt-1 flex items-center justify-end gap-1 text-[10px] text-zinc-500">
                         <span>
@@ -540,7 +613,7 @@ export default function FarmerWhatsAppHandoffPage() {
                             key={`${msg.id}-${btn.action}`}
                             type="button"
                             disabled={busy}
-                            onClick={() => void handleButtonTap(btn.action)}
+                            onClick={() => void handleButtonTap(btn.action, btn.label)}
                             className="rounded-lg border border-emerald-300 bg-white px-3 py-1.5 text-xs font-semibold text-[#075E54] shadow-xs transition hover:bg-emerald-50 disabled:opacity-50 cursor-pointer"
                           >
                             {btn.label}

@@ -231,11 +231,13 @@ export class WhatsAppController {
     const storedPhone = toStoredPhone(digits);
     const convo = await this.prisma.whatsAppConversation.findUnique({
       where: { phoneNumber: storedPhone },
-      include: { messages: { orderBy: { createdAt: 'asc' }, take: 40 } },
+      include: { messages: { orderBy: { createdAt: 'desc' }, take: 80 } },
     });
 
     return {
-      conversation: convo,
+      conversation: convo
+        ? { ...convo, messages: [...convo.messages].reverse() }
+        : null,
       status: this.metaClient.getStatus(),
     };
   }
@@ -250,17 +252,19 @@ export class WhatsAppController {
     const storedPhone = toStoredPhone(toWhatsAppDigits(raw));
     let convo = await this.prisma.whatsAppConversation.findUnique({
       where: { phoneNumber: storedPhone },
-      include: { messages: { orderBy: { createdAt: 'asc' }, take: 50 } },
+      include: { messages: { orderBy: { createdAt: 'desc' }, take: 80 } },
     });
     if (!convo) {
       await this.bot.sendWelcomeMenu(storedPhone, 'Farmer', 'en');
       convo = await this.prisma.whatsAppConversation.findUnique({
         where: { phoneNumber: storedPhone },
-        include: { messages: { orderBy: { createdAt: 'asc' }, take: 50 } },
+        include: { messages: { orderBy: { createdAt: 'desc' }, take: 80 } },
       });
     }
     return {
-      conversation: convo,
+      conversation: convo
+        ? { ...convo, messages: [...convo.messages].reverse() }
+        : null,
       status: this.metaClient.getStatus(),
     };
   }

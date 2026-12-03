@@ -7,8 +7,10 @@ import {
 import { PrismaService } from '../../database/prisma.service';
 import {
   AiService,
+  buildOffTopicPoliteReply,
   detectMessageLocale,
   isFarmerQuestionOrDoubt,
+  isUnrelatedOffTopicMessage,
   normalizeIndicDigits,
 } from '../ai/ai.service';
 import {
@@ -40,6 +42,41 @@ import {
   buildRealAskMediaReply,
   buildVoiceFallbackReply,
 } from './whatsapp-i18n';
+
+function formatInboundSummary(msg: ParsedInboundMessage): string {
+  if (msg.text?.trim()) return msg.text.trim();
+  if (msg.caption?.trim()) return msg.caption.trim();
+  const act = (msg.buttonAction ?? '').trim();
+  if (act) {
+    if (act === 'LOCALE:en') return '🌐 English';
+    if (act === 'LOCALE:hi') return '🌐 हिन्दी';
+    if (act === 'LOCALE:kn') return '🌐 ಕನ್ನಡ';
+    if (act === 'REAL_START_LISTING' || act === 'START_GUIDED_LISTING') {
+      return '🌾 List New Crop';
+    }
+    if (act === 'REAL_CHECK_BIDS' || act === 'CHECK_BIDS') {
+      return '📊 Check My Bids';
+    }
+    if (act === 'REAL_CONTINUE_DRAFT') return '🌾 Continue Listing';
+    if (act.startsWith('SELECT_CROP:')) return `🌾 ${act.slice('SELECT_CROP:'.length)}`;
+    if (act.startsWith('SELECT_QTY:')) return `📦 ${act.slice('SELECT_QTY:'.length)} kg`;
+    if (act.startsWith('SELECT_PRICE:')) return `💰 ₹${act.slice('SELECT_PRICE:'.length)}/kg`;
+    if (act.startsWith('SET_DURATION:')) return `⏱️ ${act.slice('SET_DURATION:'.length)} Hours`;
+    if (act.startsWith('REAL_CONFIRM_PUBLISH:') || act.startsWith('CONFIRM_PUBLISH:')) {
+      return '✅ Yes, Put LIVE';
+    }
+    if (act.startsWith('REAL_CANCEL_PUBLISH:') || act.startsWith('CANCEL_PUBLISH:')) {
+      return '❌ Cancel Listing';
+    }
+    if (act.startsWith('REAL_ACCEPT_BID:')) return '⭐ Accept Selected Bid';
+    if (act.startsWith('REAL_WITHDRAW:')) return '🚪 Sell Elsewhere (₹0)';
+    return act;
+  }
+  if (msg.kind === 'image') return '📷 Crop Photo Attached';
+  if (msg.kind === 'video') return '🎥 Crop Video Attached';
+  if (msg.kind === 'audio') return '🎤 Voice Note Sent';
+  return `[${msg.kind.toUpperCase()}]`;
+}
 
 @Injectable()
 export class WhatsAppBotService {
@@ -107,10 +144,7 @@ export class WhatsAppBotService {
       draft.preferredLocale || convo.preferredLocale,
     );
 
-    const inboundSummary =
-      msg.text ||
-      msg.caption ||
-      (msg.buttonAction ? `[Button] ${msg.buttonAction}` : `[${msg.kind.toUpperCase()}]`);
+    const inboundSummary = formatInboundSummary(msg);
 
     await this.prisma.whatsAppMessage.create({
       data: {
@@ -356,15 +390,19 @@ export class WhatsAppBotService {
       }
     }
 
-    // 5. Handle Farmer Questions / Doubts with Relevant Multilingual AI Assistant
-    //    (Never mistake a question like "What happens if I do not like any buyer bids?" for a crop name!)
-    if (isFarmerQuestionOrDoubt(normalizedText)) {
-      const answer = await this.ai.answerFarmerQuestion({
-        question: normalizedText,
-        locale,
-        currentCrop: draft.cropName,
-        currentStep: draft.step,
-      });
+    // 5. Handle Unrelated Off-Topic Queries OR Marketplace Questions (0 Gemini Credits Used!)
+    if (
+      isUnrelatedOffTopicMessage(normalizedText) ||
+      isFarmerQuestionOrDoubt(normalizedText)
+    ) {
+      const answer = isUnrelatedOffTopicMessage(normalizedText)
+        ? buildOffTopicPoliteReply(locale)
+        : await this.ai.answerFarmerQuestion({
+            question: normalizedText,
+            locale,
+            currentCrop: draft.cropName,
+            currentStep: draft.step,
+          });
 
       const buttons: EngineButton[] = draft.cropName
         ? [
@@ -464,7 +502,8 @@ export class WhatsAppBotService {
       normalizedText.length >= 2 &&
       normalizedText.length <= 45 &&
       normalizedText.split(/\s+/).length <= 5 &&
-      !isFarmerQuestionOrDoubt(normalizedText)
+      !isFarmerQuestionOrDoubt(normalizedText) &&
+      !isUnrelatedOffTopicMessage(normalizedText)
     ) {
       nextCrop = normalizedText;
     }

@@ -374,6 +374,71 @@ export function deterministicExtractFromText(
   return out;
 }
 
+const MARKETPLACE_DOMAIN_RE =
+  /\b(crop|crops|harvest|produce|lot|lots|bid|bids|bidding|buyer|buyers|farmer|mandi|farm|gate|hub|transport|fee|fees|commission|penalty|charge|charges|price|rate|bhav|bhaav|reserve|grade|grading|inspector|verify|verification|photo|video|live|publish|reject|withdraw|cancel|order|payout|payment|escrow|anonymous|phone\s+number|name|identity|kg|kilo|quintal|ton|fasal|kisan|krishi)\b|फसल|मंडी|बोली|बोलियां|खरीददार|खरीदार|किसान|किराया|भाड़ा|शुल्क|कमीशन|जुर्माना|पेनल्टी|भाव|दाम|रेट|ग्रेड|ग्रेडिंग|निरीक्षक|अधिकारी|जांच|फोटो|वीडियो|भुगतान|पैसा|गुप्त|पहचान|किलो|क्विंटल|बेचना|ಬೆಳೆ|ಮಂಡಿ|ಬಿಡ್|ಖರೀದಿದಾರ|ರೈತ|ಸಾರಿಗೆ|ಶುಲ್ಕ|ಕಮಿಷನ್|ದಂಡ|ಪೆನಾಲ್ಟಿ|ಬೆಲೆ|ದರ|ಗ್ರೇಡ್|ಗ್ರೇಡಿಂಗ್|ಅಧಿಕಾರಿ|ಪರಿಶೀಲನೆ|ಫೋಟೋ|ವಿಡಿಯೋ|ಪಾವತಿ|ಹಣ|ಅನಾಮಧೇಯ|ಕೆಜಿ|ಕ್ವಿಂಟಾಲ್|ಮಾರಾಟ/i;
+
+const OFF_TOPIC_EXPLICIT_RE =
+  /\b(cricket|ipl|football|match|score|movie|film|song|music|joke|jokes|funny|weather|rain\s+today|temperature|president|prime\s+minister|minister|election|politics|capital\s+of|who\s+is|who\s+won|write\s+a|python|javascript|java|html|css|code|coding|program|essay|poem|story|recipe|cook|biryani|pizza|astrology|horoscope|bitcoin|crypto|stock\s+market|girlfriend|boyfriend|how\s+are\s+you|good\s+morning|good\s+night|thank\s+you|thanks)\b|क्रिकेट|फिल्म|गाना|चुटकुला|मौसम|प्रधानमंत्री|राजधानी|कोड|कविता|कहानी|रेसिपी|कैसे\s+हो|धन्यवाद|ಕ್ರಿಕೆಟ್|ಸಿನಿಮಾ|ಹಾಡು|ಜೋಕ್|ಹವಾಮಾನ|ಪ್ರಧಾನಿ|ರಾಜಧಾನಿ|ಕವಿತೆ|ಕಥೆ|ಧನ್ಯವಾದ/i;
+
+const GENERAL_INTERROGATIVE_RE =
+  /[?？]|\b(what|who|where|when|why|how|which|can\s+you|tell\s+me|explain|solve|define)\b|\b(kya|kaun|kahan|kab|kyun|kaise|batao|bataye)\b|क्या|कौन|कहाँ|कब|क्यों|कैसे|बताओ|बताइए|ಏನು|ಯಾರು|ಎಲ್ಲಿ|ಯಾವಾಗ|ಯಾಕೆ|ಹೇಗೆ|ಹೇಳಿ/i;
+
+/**
+ * Detects off-topic / non-marketplace questions or chit-chat locally in <1ms
+ * so ZERO Gemini API credits are spent on unrelated queries.
+ */
+export function isUnrelatedOffTopicMessage(rawText: string): boolean {
+  const text = normalizeIndicDigits(rawText).trim();
+  if (text.length < 2) return false;
+
+  const extracted = deterministicExtractFromText(text);
+  if (extracted.cropName || extracted.quantityKg || extracted.reservePricePerKg) {
+    return false;
+  }
+
+  if (/^[\d,\s]+$/.test(text)) {
+    return false;
+  }
+
+  const hasDomainKeyword = MARKETPLACE_DOMAIN_RE.test(text);
+  if (OFF_TOPIC_EXPLICIT_RE.test(text) && !hasDomainKeyword) {
+    return true;
+  }
+
+  if (GENERAL_INTERROGATIVE_RE.test(text) && !hasDomainKeyword) {
+    return true;
+  }
+
+  const wordCount = text.split(/\s+/).length;
+  if (wordCount >= 4 && !hasDomainKeyword) {
+    return true;
+  }
+
+  return false;
+}
+
+export function buildOffTopicPoliteReply(locale: SupportedFarmerLocale): string {
+  if (locale === 'hi') {
+    return (
+      `🌾 *मैं कृषि साथी (Krishi Saathi) मंडी सहायक हूँ।*\n` +
+      `मैं केवल फसल बेचने, गुणवत्ता जांच (Human Inspector), और खरीदारों की गुप्त बोलियों से जुड़े प्रश्नों में सहायता कर सकता हूँ।\n\n` +
+      `👉 अपनी फसल बेचने के लिए विवरण लिखें (जैसे: *"15 क्विंटल ब्याडगी मिर्च भाव 185 रुपये 6 घंटे"*) या नीचे बटन चुनें:`
+    );
+  }
+  if (locale === 'kn') {
+    return (
+      `🌾 *ನಾನು ಕೃಷಿ ಸಾಥಿ (Krishi Saathi) ಮಾರುಕಟ್ಟೆ ಸಹಾಯಕ.*\n` +
+      `ನಾನು ಬೆಳೆ ಮಾರಾಟ, ಗುಣಮಟ್ಟ ಪರಿಶೀಲನೆ ಮತ್ತು ಅನಾಮಧೇಯ ಖರೀದಿದಾರರ ಬಿಡ್‌ಗಳ ಬಗ್ಗೆ ಮಾತ್ರ ಸಹಾಯ ಮಾಡಬಲ್ಲೆ.\n\n` +
+      `👉 ಬೆಳೆ ಪಟ್ಟಿ ಮಾಡಲು ವಿವರ ಟೈಪ್ ಮಾಡಿ (ಉದಾ: *"1200 ಕೆಜಿ ನಾಸಿಕ್ ಈರುಳ್ಳಿ ಬೆಲೆ 38 ರೂ 12 ಗಂಟೆ"*) ಅಥವಾ ಕೆಳಗಿನ ಬಟನ್ ಒತ್ತಿ:`
+    );
+  }
+  return (
+    `🌾 *I am the Krishi Saathi Marketplace Assistant.*\n` +
+    `I can only help with listing your harvest, crop quality verification, fees/transport, and anonymous buyer bids.\n\n` +
+    `👉 Type your crop details (e.g. *"1500 kg Byadgi chilli ₹185/kg 6 hours"*) or tap an option below:`
+  );
+}
+
 /**
  * Detects whether a farmer message is asking a question / seeking platform guidance
  * rather than entering a crop name or number.
@@ -381,21 +446,26 @@ export function deterministicExtractFromText(
 export function isFarmerQuestionOrDoubt(rawText: string): boolean {
   const text = normalizeIndicDigits(rawText).trim();
   if (text.length < 4) return false;
-  if (text.includes('?') || text.includes('？')) return true;
 
-  const lower = text.toLowerCase();
-  const questionPatterns = [
-    /\b(what\s+if|what\s+happens|how\s+do|how\s+does|how\s+much|why\s+|can\s+i|is\s+there|commission|fee|fees|penalty|charge|charges|transport|anonym|buyer\s+name|who\s+is|reject|withdraw|cancel|payment|escrow|grading|inspector|help)\b/i,
-    /\b(kya\s+|kaise|kyun|kyu\s+|kitna|agar\s+|pasand\s+nahi|charge|fee|mandi\s+bhav)\b/i,
-    /क्या|कैसे|क्यों|कितना|अगर|शुल्क|कमीशन|पसंद\s*नहीं|पेनल्टी|जुर्माना|ग्रेडिंग|भुगतान|मदद|सहायता/,
-    /ಏನು|ಹೇಗೆ|ಯಾಕೆ|ಎಷ್ಟು|ಇಷ್ಟವಾಗದಿದ್ದರೆ|ಶುಲ್ಕ|ಕಮಿಷನ್|ಪೆನಾಲ್ಟಿ|ಗ್ರೇಡಿಂಗ್|ಪಾವತಿ|ಸಹಾಯ/,
-  ];
-
-  // Only classify as question if it matches question cues AND does not look like a full crop-listing command with qty + price
   const extracted = deterministicExtractFromText(text);
   if (extracted.quantityKg && extracted.reservePricePerKg) {
     return false;
   }
+
+  if (isUnrelatedOffTopicMessage(text)) {
+    return false;
+  }
+
+  if (text.includes('?') || text.includes('？')) return true;
+
+  const lower = text.toLowerCase();
+  const questionPatterns = [
+    /\b(what\s+if|what\s+happens|how\s+do|how\s+does|how\s+much|why\s+|can\s+i|can\s+buyers|do\s+buyers|is\s+there|commission|fee|fees|penalty|charge|charges|transport|anonym|buyer\s+name|phone\s+number|reject|withdraw|cancel|payment|escrow|grading|inspector|help)\b/i,
+    /\b(kya\s+|kaise|kyun|kyu\s+|kitna|agar\s+|pasand\s+nahi|live\s+nahi|charge|fee|mandi\s+bhav)\b/i,
+    /क्या|कैसे|क्यों|कितना|अगर|शुल्क|कमीशन|पसंद\s*नहीं|पेनल्टी|जुर्माना|ग्रेड|ग्रेडिंग|भुगतान|मदद|सहायता/,
+    /ಏನು|ಹೇಗೆ|ಯಾಕೆ|ಎಷ್ಟು|ಇಷ್ಟವಾಗದಿದ್ದರೆ|ಶುಲ್ಕ|ಕಮಿಷನ್|ಪೆನಾಲ್ಟಿ|ಗ್ರೇಡ್|ಗ್ರೇಡಿಂಗ್|ಪಾವತಿ|ಸಹಾಯ/,
+  ];
+
   return questionPatterns.some((re) => re.test(lower) || re.test(text));
 }
 
@@ -405,28 +475,52 @@ export function buildDeterministicFaqReply(
 ): string {
   const lower = rawQuestion.toLowerCase();
 
-  // Topic 1: Rejecting bids / not liking bids / penalty / selling elsewhere
+  // Topic 0: Buyer Anonymity / Farmer Privacy (phone number / name visibility)
   if (
-    /not\s+like|don't\s+like|do\s+not\s+like|reject|withdraw|elsewhere|penalty|cancel|पसंद|रद्द|जुर्माना|पेनल्टी|कहीं\s*और|ಇಷ್ಟವಾಗದಿದ್ದರೆ|ರದ್ದು|ಪೆನಾಲ್ಟಿ|ಬೇರೆಡೆ/i.test(
+    /phone\s*number|my\s+name|see\s+my|identity|anonymous|masked|privacy|मेरा\s+नाम|फोन\s+नंबर|पहचान|गुप्त|ನನ್ನ\s+ಹೆಸರು|ಫೋನ್\s+ನಂಬರ್|ಅನಾಮಧೇಯ/i.test(
+      rawQuestion,
+    )
+  ) {
+    if (locale === 'hi') {
+      return (
+        `🔒 *100% गोपनीयता और सुरक्षा:*\n` +
+        `बोली स्वीकार करने से पहले कोई भी खरीदार आपका फोन नंबर या नाम नहीं देख सकता, और खरीदारों के नाम भी *Verified Buyer #B-xxx* के रूप में गुप्त रहते हैं ताकि कोई व्यापारी आप पर दबाव न डाल सके।`
+      );
+    }
+    if (locale === 'kn') {
+      return (
+        `🔒 *100% ಗೌಪ್ಯತೆ ಮತ್ತು ಸುರಕ್ಷತೆ:*\n` +
+        `ನೀವು ಬಿಡ್ ಒಪ್ಪಿಕೊಳ್ಳುವ ಮೊದಲು ಯಾವುದೇ ಖರೀದಿದಾರರು ನಿಮ್ಮ ಫೋನ್ ನಂಬರ್ ಅಥವಾ ಹೆಸರನ್ನು ನೋಡಲು ಸಾಧ್ಯವಿಲ್ಲ, ಹಾಗೂ ಖರೀದಿದಾರರ ಹೆಸರುಗಳೂ *Verified Buyer #B-xxx* ಎಂದು ಗೌಪ್ಯವಾಗಿರುತ್ತವೆ.`
+      );
+    }
+    return (
+      `🔒 *100% Privacy & Mutual Anonymity:*\n` +
+      `No buyer can see your phone number or name while bidding is open, and buyer identities are masked as *Verified Buyer #B-xxx* so traders cannot contact or pressure you outside the platform.`
+    );
+  }
+
+  // Topic 1: Rejecting bids / not liking bids / cancelling before or after Inspector approval / ₹0 penalty
+  if (
+    /not\s+like|don't\s+like|do\s+not\s+like|live\s+nahi|not\s+go\s+live|reject|withdraw|elsewhere|penalty|cancel|पसंद|रद्द|जुर्माना|पेनल्टी|कहीं\s*और|ಇಷ್ಟವಾಗದಿದ್ದರೆ|ರದ್ದು|ಪೆನಾಲ್ಟಿ|ಬೇರೆಡೆ|ದಂಡ/i.test(
       rawQuestion,
     ) ||
     /\b(pasand|cancel|reject)\b/.test(lower)
   ) {
     if (locale === 'hi') {
       return (
-        `🤝 *100% किसान की आज़ादी (₹0 जुर्माना):*\n` +
-        `यदि आपको कोई भी बोली पसंद नहीं आती है, तो आप किसी भी समय *"कहीं और बेचें (₹0 शुल्क)"* बटन दबाकर नीलामी बंद कर सकते हैं। आपसे कोई कमीशन या पेनल्टी नहीं ली जाएगी और खरीददारों को आपकी पहचान कभी नहीं दिखाई जाती।`
+        `🤝 *100% किसान की आज़ादी (₹0 शुल्क / ₹0 जुर्माना):*\n` +
+        `चाहे मानव निरीक्षक की मंजूरी के बाद आप *LIVE न करना चाहें* या कोई भी बोली पसंद न आए — आप किसी भी समय *₹0 शुल्क और ₹0 पेनल्टी* के साथ लॉट रद्द कर सकते हैं और अपनी फसल कहीं भी बेच सकते हैं!`
       );
     }
     if (locale === 'kn') {
       return (
-        `🤝 *100% ರೈತರ ಸ್ವಾತಂತ್ರ್ಯ (₹0 ದಂಡ):*\n` +
-        `ನಿಮಗೆ ಯಾವುದೇ ಖರೀದಿದಾರರ ಬಿಡ್ ಇಷ್ಟವಾಗದಿದ್ದರೆ, ನೀವು ಯಾವಾಗ ಬೇಕಾದರೂ *"ಬೇರೆಡೆ ಮಾರಾಟ ಮಾಡಿ (₹0 ಶುಲ್ಕ)"* ಒತ್ತಿ ಬಿಡ್ಡಿಂಗ್ ನಿಲ್ಲಿಸಬಹುದು. ಯಾವುದೇ ದಂಡ ಅಥವಾ ಶುಲ್ಕ ಇರುವುದಿಲ್ಲ!`
+        `🤝 *100% ರೈತರ ಸ್ವಾತಂತ್ರ್ಯ (₹0 ಶುಲ್ಕ / ₹0 ದಂಡ):*\n` +
+        `ಮಾನವ ಅಧಿಕಾರಿ ಅನುಮೋದಿಸಿದ ನಂತರ LIVE ಮಾಡಲು ಇಷ್ಟವಿಲ್ಲದಿದ್ದರೂ ಅಥವಾ ಯಾವುದೇ ಬಿಡ್ ಇಷ್ಟವಾಗದಿದ್ದರೂ, ನೀವು ಯಾವಾಗ ಬೇಕಾದರೂ *₹0 ಶುಲ್ಕ ಮತ್ತು ₹0 ದಂಡ*ದೊಂದಿಗೆ ರದ್ದು ಮಾಡಿ ಬೇರೆಡೆ ಮಾರಾಟ ಮಾಡಬಹುದು!`
       );
     }
     return (
-      `🤝 *100% Farmer Freedom (₹0 Penalty):*\n` +
-      `If you do not like any buyer bid, you can tap *"🚪 Sell Elsewhere (₹0)"* at any time to close bidding immediately with zero fee and zero penalty. Buyer identities stay masked so no trader can pressure you.`
+      `🤝 *100% Farmer Freedom (₹0 Fee / ₹0 Penalty):*\n` +
+      `Whether you decide not to go LIVE after Human Inspector approval or do not like any buyer bid, you can cancel or tap *"🚪 Sell Elsewhere (₹0)"* at any time with zero fee and zero penalty.`
     );
   }
 
@@ -815,13 +909,23 @@ export class AiService {
     const deterministic = deterministicExtractFromText(normalizedText);
     const apiKey = this.resolveApiKey();
 
+    // Credit Guard: Only invoke Gemini LLM for text extraction when the message
+    // contains explicit agricultural/unit/price cues AND deterministic rules left a gap!
+    const hasAgriListingCue =
+      /\b(kg|kilo|quintal|qtl|ton|crate|bag|sack|sell|bechna|fasal|harvest)\b|₹|किलो|क्विंटल|टन|भाव|बेचना|फसल|ಕೆಜಿ|ಕ್ವಿಂಟಾಲ್|ಟನ್|ಬೆಲೆ|ಮಾರಾಟ|ಬೆಳೆ/i.test(
+        normalizedText,
+      );
+
     if (
       !apiKey ||
+      !hasAgriListingCue ||
       normalizedText.trim().length < 6 ||
-      (deterministic.cropName &&
-        deterministic.quantityKg &&
-        deterministic.reservePricePerKg &&
-        deterministic.biddingDurationHours)
+      isUnrelatedOffTopicMessage(normalizedText) ||
+      isFarmerQuestionOrDoubt(normalizedText) ||
+      Boolean(
+        deterministic.cropName &&
+          (deterministic.quantityKg || !/\d/.test(normalizedText)),
+      )
     ) {
       return deterministic;
     }
@@ -882,7 +986,7 @@ export class AiService {
 
   /**
    * Answers a farmer's question in their exact language (English, Hindi, or Kannada)
-   * grounded strictly in Krishi Saathi's real marketplace rules so responses are always relevant and accurate.
+   * using deterministic, verified Krishi Saathi rules (0 API credits wasted).
    */
   async answerFarmerQuestion(input: {
     question: string;
@@ -890,49 +994,10 @@ export class AiService {
     currentCrop?: string | null;
     currentStep?: string | null;
   }): Promise<string> {
-    const fallback = buildDeterministicFaqReply(input.question, input.locale);
-    const apiKey = this.resolveApiKey();
-    if (!apiKey) {
-      return fallback;
+    if (isUnrelatedOffTopicMessage(input.question)) {
+      return buildOffTopicPoliteReply(input.locale);
     }
-
-    const langInstruction =
-      input.locale === 'hi'
-        ? 'Reply strictly in natural, respectful Hindi (हिन्दी in Devanagari script).'
-        : input.locale === 'kn'
-          ? 'Reply strictly in natural, respectful Kannada (ಕನ್ನಡ script).'
-          : 'Reply strictly in clear, concise English.';
-
-    const startedAt = Date.now();
-    try {
-      const cascadeRes = await this.callInteractionsCascade({
-        apiKey,
-        input:
-          `You are Krishi Saathi's official WhatsApp Farmer Assistant in India. ${langInstruction}\n` +
-          `Ground your answer ONLY in these exact platform facts (keep it 2 to 4 short WhatsApp-friendly sentences, never invent unverified market prices):\n` +
-          `- Farmers list crops via WhatsApp by sharing Crop Name, Quantity (kg/quintal), Minimum Reserve Price (₹/kg), Bidding Window (hours), and a real crop photo/video.\n` +
-          `- Gemini AI gives an advisory crop check & suggested grade (A/B/C), and a Human Quality Inspector makes the final verification decision.\n` +
-          `- Nothing goes LIVE without the farmer tapping "Yes, Put LIVE" after Human Inspector approval.\n` +
-          `- Buyer identities are strictly masked as "Verified Buyer #B-xxx", and bids are ranked by Net Cash In-Hand after deducting the 1.5% platform fee and transport (Farm-Gate Pickup = ₹0/kg farmer cost; Mandi Hub Delivery = ₹4/kg).\n` +
-          `- Farmers have 100% freedom to reject all bids or withdraw to sell elsewhere at any time for ₹0 fee and ₹0 penalty.\n` +
-          `Active draft crop: "${input.currentCrop ?? 'none yet'}".\n` +
-          `Farmer's question: "${input.question}"`,
-        timeoutMs: 9_000,
-      });
-      if (!cascadeRes) return fallback;
-      const { outputText: answer, usedModel } = cascadeRes;
-
-      await this.recordAnalysis({
-        analysisType: 'FARMER_QA',
-        model: usedModel,
-        outputJson: JSON.stringify({ locale: input.locale, answer }),
-        latencyMs: Date.now() - startedAt,
-      });
-
-      return answer;
-    } catch {
-      return fallback;
-    }
+    return buildDeterministicFaqReply(input.question, input.locale);
   }
 
   async transcribeVoiceNote(input: {
