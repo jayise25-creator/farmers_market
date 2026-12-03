@@ -15,6 +15,7 @@ import {
 import { IsIn, IsOptional, IsString, Matches, MaxLength } from 'class-validator';
 import { PrismaService } from '../../database/prisma.service';
 import { AuthGuard } from '../auth/auth.guard';
+import { testGeminiConnection } from '../demo/gemini-crop-verifier';
 import { MetaWhatsAppClient } from './meta-whatsapp.client';
 import { WhatsAppBotService } from './whatsapp-bot.service';
 import { parseInboundWebhook, toStoredPhone, toWhatsAppDigits } from './whatsapp-format';
@@ -75,6 +76,13 @@ class SimulateRealInboundDto {
   @IsString()
   @MaxLength(128)
   mediaMimeType?: string;
+}
+
+class ConnectGeminiKeyDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  apiKey?: string;
 }
 
 @Controller()
@@ -229,6 +237,45 @@ export class WhatsAppController {
     return {
       conversation: convo,
       status: this.metaClient.getStatus(),
+    };
+  }
+
+  /**
+   * Loads the live WhatsApp conversation thread for a farmer phone number
+   * so /farmer can display real-time bot, AI advisory, Inspector, and Buyer bid updates.
+   */
+  @Get('whatsapp/thread')
+  async getFarmerThread(@Query('phoneNumber') phoneNumber?: string) {
+    const raw = (phoneNumber ?? '+919845012345').trim();
+    const storedPhone = toStoredPhone(toWhatsAppDigits(raw));
+    let convo = await this.prisma.whatsAppConversation.findUnique({
+      where: { phoneNumber: storedPhone },
+      include: { messages: { orderBy: { createdAt: 'asc' }, take: 50 } },
+    });
+    if (!convo) {
+      await this.bot.sendWelcomeMenu(storedPhone, 'Farmer', 'en');
+      convo = await this.prisma.whatsAppConversation.findUnique({
+        where: { phoneNumber: storedPhone },
+        include: { messages: { orderBy: { createdAt: 'asc' }, take: 50 } },
+      });
+    }
+    return {
+      conversation: convo,
+      status: this.metaClient.getStatus(),
+    };
+  }
+
+  /**
+   * Allows connecting and verifying GEMINI_API_KEY at runtime from /farmer or /inspector
+   * (persisted in process.env.GEMINI_API_KEY for the active server instance).
+   */
+  @Post('whatsapp/gemini-key')
+  @HttpCode(HttpStatus.OK)
+  async connectGeminiKey(@Body() body: ConnectGeminiKeyDto) {
+    const result = await testGeminiConnection(body?.apiKey);
+    return {
+      ...result,
+      whatsappStatus: this.metaClient.getStatus(),
     };
   }
 }

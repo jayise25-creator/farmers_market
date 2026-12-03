@@ -438,3 +438,32 @@ export function simulateRealWhatsAppInbound(payload: {
     skipAuthRefresh: true,
   });
 }
+
+export function getFarmerWhatsAppThread(phoneNumber: string) {
+  const qs = new URLSearchParams({ phoneNumber });
+  return apiRequest<{
+    conversation: {
+      id: string;
+      phoneNumber: string;
+      farmerName: string;
+      preferredLocale?: string;
+      messages: WhatsAppLogMessage[];
+    } | null;
+    status: MetaWhatsAppStatus;
+  }>(`/whatsapp/thread?${qs.toString()}`, {
+    skipAuthRefresh: true,
+  });
+}
+
+export function connectGeminiKeyRuntime(apiKey: string) {
+  return apiRequest<{
+    ok: boolean;
+    latencyMs: number;
+    message: string;
+    whatsappStatus: MetaWhatsAppStatus;
+  }>('/whatsapp/gemini-key', {
+    method: 'POST',
+    body: JSON.stringify({ apiKey }),
+    skipAuthRefresh: true,
+  });
+}

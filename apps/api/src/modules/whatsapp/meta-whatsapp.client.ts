@@ -82,7 +82,12 @@ export class MetaWhatsAppClient {
         (process.env.WHATSAPP_DISPLAY_NUMBER ?? '').trim() || null,
       graphVersion: this.graphVersion,
       geminiConfigured: Boolean(
-        (process.env.GEMINI_API_KEY || process.env.AI_API_KEY || '').trim(),
+        (
+          process.env.GEMINI_API_KEY ||
+          process.env.GOOGLE_API_KEY ||
+          process.env.AI_API_KEY ||
+          ''
+        ).trim(),
       ),
       webhookPath: '/api/v1/webhooks/whatsapp',
       lastInboundAt: this.lastInboundAt,

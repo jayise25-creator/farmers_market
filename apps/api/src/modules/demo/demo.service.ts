@@ -53,6 +53,7 @@ import {
 import {
   getGeminiEngineStatus,
   testGeminiConnection,
+  verifyCropMediaWithGemini,
 } from './gemini-crop-verifier';
 
 const DEMO_FARMER_PHONE = '+91 98450 12345';
@@ -439,6 +440,23 @@ export class DemoService {
     const hasUploadedMedia = Boolean(
       dto.mediaBase64 && dto.mediaBase64.trim().length > 0,
     );
+
+    const existingConvo = hasUploadedMedia
+      ? await this.prisma.whatsAppConversation.findUnique({
+          where: { phoneNumber: DEMO_FARMER_PHONE },
+        })
+      : null;
+
+    const preVerifiedMedia = hasUploadedMedia
+      ? await verifyCropMediaWithGemini({
+          cropName: existingConvo?.draftCrop ?? 'Byadgi Dry Red Chilli (Grade A)',
+          mediaType: dto.mediaMimeType?.startsWith('video/') ? 'VIDEO' : 'PHOTO',
+          mediaBase64: dto.mediaBase64,
+          mediaMimeType: dto.mediaMimeType,
+          mediaFileName: dto.mediaFileName,
+          mediaVisualStats: dto.mediaVisualStats,
+        })
+      : null;
 
     await this.prisma.$transaction(async (tx) => {
       const convo = await tx.whatsAppConversation.findUniqueOrThrow({
@@ -830,7 +848,6 @@ export class DemoService {
           return;
         }
 
-        // Bypass AI prediction completely — forward uploaded photo/video directly to Human Quality Inspector
         const mediaType = rawAction.startsWith('UPLOAD_MEDIA:')
           ? rawAction.slice('UPLOAD_MEDIA:'.length)
           : dto.mediaMimeType?.startsWith('image/') ||
@@ -841,6 +858,35 @@ export class DemoService {
         const reservePrice = convo.draftReservePrice ?? 180;
         const durationHours = convo.draftDurationHours ?? 6;
         const guidance = getMediaSuitabilityGuidance(cropName);
+
+        if (preVerifiedMedia && !preVerifiedMedia.isApproved) {
+          await tx.whatsAppConversation.update({
+            where: { id: convo.id },
+            data: {
+              state: WhatsAppConversationState.ASK_MEDIA,
+              draftCrop: cropName,
+            },
+          });
+          const rejectedReply = buildAiRejectedMediaReply(activeLocale, {
+            cropName,
+            detectedItem: preVerifiedMedia.detectedItem,
+            rejectionReason:
+              preVerifiedMedia.rejectionReason ??
+              preVerifiedMedia.aiQualitySummary,
+          });
+          await this.appendOutbound(
+            tx,
+            convo.id,
+            rejectedReply.text,
+            rejectedReply.buttons,
+          );
+          return;
+        }
+
+        const aiScore =
+          preVerifiedMedia?.confidenceScore ?? guidance.confidenceScore;
+        const aiSummary =
+          preVerifiedMedia?.aiQualitySummary ?? guidance.aiQualitySummary;
 
         const createdLot = await tx.demoProduceListing.create({
           data: {
@@ -860,8 +906,8 @@ export class DemoService {
             mediaSuitabilityNote: guidance.suitabilityNote,
             mediaUrl: dto.mediaBase64!.trim(),
             aiVerificationStatus: 'VERIFIED',
-            aiConfidenceScore: guidance.confidenceScore,
-            aiQualitySummary: guidance.aiQualitySummary,
+            aiConfidenceScore: aiScore,
+            aiQualitySummary: aiSummary,
             humanVerificationStatus: 'PENDING',
             humanVerifierName: null,
             humanVerifiedAt: null,

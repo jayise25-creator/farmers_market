@@ -144,4 +144,37 @@ describe('AiService advisory crop grading and multilingual extraction', () => {
     expect(res.autoAction).toBe('FORWARD_TO_INSPECTOR');
     expect(res.matchesSelectedCrop).toBeNull();
   });
+
+  it('calls Interactions API with standard x-goog-api-key header (no obsolete Api-Revision) and supports GOOGLE_API_KEY', async () => {
+    delete process.env.GEMINI_API_KEY;
+    const origGoogleKey = process.env.GOOGLE_API_KEY;
+    try {
+      process.env.GOOGLE_API_KEY = 'google-studio-key-987654';
+      const mockFetch = jest.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          output_text: 'मेरे पास 1000 किलो प्याज है भाव 38 रुपये 6 घंटे',
+        }),
+      });
+      global.fetch = mockFetch as unknown as typeof fetch;
+
+      const ai = new AiService(mockPrisma as never);
+      expect(ai.isConfigured()).toBe(true);
+
+      const transcript = await ai.transcribeVoiceNote({
+        audioBase64: 'data:audio/ogg;base64,T2dnUw==',
+        mimeType: 'audio/ogg; codecs=opus',
+      });
+
+      expect(transcript).toContain('1000');
+      const [url, init] = mockFetch.mock.calls[0] as [string, RequestInit];
+      expect(url).toBe('https://generativelanguage.googleapis.com/v1beta/interactions');
+      const headers = init.headers as Record<string, string>;
+      expect(headers['x-goog-api-key']).toBe('google-studio-key-987654');
+      expect(headers['Api-Revision']).toBeUndefined();
+    } finally {
+      if (origGoogleKey === undefined) delete process.env.GOOGLE_API_KEY;
+      else process.env.GOOGLE_API_KEY = origGoogleKey;
+    }
+  });
 });

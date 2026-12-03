@@ -44,7 +44,6 @@ export interface GeminiEngineStatus {
 
 const GEMINI_INTERACTIONS_ENDPOINT =
   'https://generativelanguage.googleapis.com/v1beta/interactions';
-const GEMINI_API_REVISION = '2026-05-20';
 const GEMINI_VISION_MODEL = 'gemini-4-hydrogen';
 
 let runtimeGeminiKey = '';
@@ -56,6 +55,7 @@ export function resolveActiveGeminiApiKey(): string {
   return (
     runtimeGeminiKey ||
     process.env.GEMINI_API_KEY ||
+    process.env.GOOGLE_API_KEY ||
     process.env.AI_API_KEY ||
     ''
   ).trim();
@@ -114,7 +114,6 @@ export async function testGeminiConnection(
       headers: {
         'Content-Type': 'application/json',
         'x-goog-api-key': apiKey,
-        'Api-Revision': GEMINI_API_REVISION,
       },
       body: JSON.stringify({
         model: GEMINI_VISION_MODEL,
@@ -499,7 +498,6 @@ export async function verifyCropMediaWithGemini(
       headers: {
         'Content-Type': 'application/json',
         'x-goog-api-key': apiKey,
-        'Api-Revision': GEMINI_API_REVISION,
       },
       body: JSON.stringify({
         model: GEMINI_VISION_MODEL,

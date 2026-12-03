@@ -4,7 +4,6 @@ import { PrismaService } from '../../database/prisma.service';
 
 const GEMINI_INTERACTIONS_ENDPOINT =
   'https://generativelanguage.googleapis.com/v1beta/interactions';
-const GEMINI_API_REVISION = '2026-05-20';
 const GEMINI_VISION_AND_NLU_MODEL = 'gemini-4-hydrogen';
 const GEMINI_TRANSCRIBE_MODEL = 'gemini-3.5-transcribe';
 
@@ -251,6 +250,7 @@ export class AiService {
   private resolveApiKey(): string {
     return (
       process.env.GEMINI_API_KEY ||
+      process.env.GOOGLE_API_KEY ||
       process.env.AI_API_KEY ||
       ''
     ).trim();
@@ -355,7 +355,6 @@ export class AiService {
         headers: {
           'Content-Type': 'application/json',
           'x-goog-api-key': apiKey,
-          'Api-Revision': GEMINI_API_REVISION,
         },
         body: JSON.stringify({
           model: GEMINI_VISION_AND_NLU_MODEL,
@@ -504,7 +503,6 @@ export class AiService {
         headers: {
           'Content-Type': 'application/json',
           'x-goog-api-key': apiKey,
-          'Api-Revision': GEMINI_API_REVISION,
         },
         body: JSON.stringify({
           model: GEMINI_VISION_AND_NLU_MODEL,
@@ -589,7 +587,6 @@ export class AiService {
         headers: {
           'Content-Type': 'application/json',
           'x-goog-api-key': apiKey,
-          'Api-Revision': GEMINI_API_REVISION,
         },
         body: JSON.stringify({
           model: GEMINI_TRANSCRIBE_MODEL,
