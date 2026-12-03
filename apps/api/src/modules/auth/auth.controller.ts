@@ -1,5 +1,5 @@
 import { Body, Controller, Delete, Get, Headers, HttpCode, HttpStatus, NotFoundException, Param, Patch, Post, Req, UnauthorizedException, UseGuards } from '@nestjs/common';
-import { IsEnum, IsIn, IsOptional, IsString, Length, Matches, MaxLength } from 'class-validator';
+import { IsEmail, IsEnum, IsIn, IsOptional, IsString, Length, Matches, MaxLength } from 'class-validator';
 import { OtpPurpose } from '@prisma/client';
 import { AuthService } from './auth.service';
 import { AuthGuard } from './auth.guard';
@@ -10,12 +10,24 @@ import {
 } from './otp-delivery.adapters';
 
 class RequestOtpDto { @IsString() @Matches(/^\+[1-9]\d{7,14}$/) phoneNumber!: string; @IsEnum(OtpPurpose) purpose!: OtpPurpose; }
+class RequestEmailOtpDto {
+  @IsEmail() @MaxLength(320) email!: string;
+  @IsEnum(OtpPurpose) purpose!: OtpPurpose;
+}
 class VerifyOtpDto {
   @IsString() challengeId!: string;
   @IsString() @Length(6, 6) code!: string;
   @IsString() @Matches(/^\+[1-9]\d{7,14}$/) phoneNumber!: string;
   @IsOptional() @IsEnum(['FARMER', 'BUYER', 'VERIFICATION_OFFICER'] as const) registrationRole?: 'FARMER' | 'BUYER' | 'VERIFICATION_OFFICER';
   @IsOptional() @IsString() @MaxLength(160) displayName?: string;
+}
+class VerifyEmailOtpDto {
+  @IsString() challengeId!: string;
+  @IsString() @Length(6, 6) code!: string;
+  @IsEmail() @MaxLength(320) email!: string;
+  @IsOptional() @IsEnum(['FARMER', 'BUYER', 'VERIFICATION_OFFICER'] as const) registrationRole?: 'FARMER' | 'BUYER' | 'VERIFICATION_OFFICER';
+  @IsOptional() @IsString() @MaxLength(160) displayName?: string;
+  @IsOptional() @IsString() @Matches(/^\+[1-9]\d{7,14}$/) phoneNumber?: string;
 }
 class RefreshDto { @IsString() refreshToken!: string; }
 class UpdateMeDto {
@@ -50,6 +62,34 @@ export class AuthController {
   async verifyOtp(@Param('id') challengeId: string, @Body() body: VerifyOtpDto, @Headers('user-agent') userAgent: string | undefined, @Req() request: { requestId?: string; ip?: string }) {
     if (challengeId !== body.challengeId) throw new UnauthorizedException('OTP challenge is invalid.');
     return this.auth.verifyOtp({ ...body, challengeId, metadata: { ip: request.ip, userAgent, requestId: request.requestId } });
+  }
+  @Post('email-otp/challenges')
+  async requestEmailOtp(
+    @Body() body: RequestEmailOtpDto,
+    @Headers('x-forwarded-for') forwardedFor: string | undefined,
+    @Headers('user-agent') userAgent: string | undefined,
+    @Req() request: { requestId?: string },
+  ): Promise<{ challengeId: string; expiresAt: Date }> {
+    return this.auth.requestEmailOtp(
+      body.email,
+      body.purpose,
+      forwardedFor?.split(',')[0]?.trim() ?? 'unknown',
+      { userAgent, requestId: request.requestId },
+    );
+  }
+  @Post('email-otp/challenges/:id/verify')
+  async verifyEmailOtp(
+    @Param('id') challengeId: string,
+    @Body() body: VerifyEmailOtpDto,
+    @Headers('user-agent') userAgent: string | undefined,
+    @Req() request: { requestId?: string; ip?: string },
+  ) {
+    if (challengeId !== body.challengeId) throw new UnauthorizedException('OTP challenge is invalid.');
+    return this.auth.verifyEmailOtp({
+      ...body,
+      challengeId,
+      metadata: { ip: request.ip, userAgent, requestId: request.requestId },
+    });
   }
   @Get('me') @UseGuards(AuthGuard)
   me(@Req() request: AuthRequest) {

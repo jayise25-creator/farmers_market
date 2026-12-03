@@ -213,3 +213,118 @@ export class Fast2SmsAndWhatsAppOtpDeliveryAdapter implements OtpDeliveryPort {
     }
   }
 }
+
+@Injectable()
+export class EmailOtpDeliveryService {
+  private readonly logger = new Logger(EmailOtpDeliveryService.name);
+  private readonly testEmails = new Map<string, string>();
+
+  async deliverEmailOtp(input: {
+    email: string;
+    code: string;
+    challengeId: string;
+  }): Promise<void> {
+    if (process.env.NODE_ENV === 'test') {
+      this.testEmails.set(input.challengeId, input.code);
+      return;
+    }
+
+    const brevoKey = (process.env.BREVO_API_KEY ?? '').trim();
+    const brevoSender = (process.env.BREVO_SENDER_EMAIL ?? '').trim();
+    const resendKey = (process.env.RESEND_API_KEY ?? '').trim();
+    const resendFrom =
+      (process.env.RESEND_FROM_EMAIL ?? '').trim() ||
+      'Krishi Saathi <onboarding@resend.dev>';
+
+    if (!brevoKey && !resendKey) {
+      if (
+        process.env.NODE_ENV !== 'production' &&
+        process.env.ENABLE_DEV_OTP_CONSOLE === 'true'
+      ) {
+        this.logger.log(
+          `[DEV EMAIL OTP] challengeId=${input.challengeId} email=${input.email} code=${input.code}`,
+        );
+        return;
+      }
+      throw new ServiceUnavailableException(
+        'Email OTP delivery is not configured. Add BREVO_API_KEY + BREVO_SENDER_EMAIL (or RESEND_API_KEY) in Railway Variables.',
+      );
+    }
+
+    const subject = `${input.code} is your Krishi Saathi verification code`;
+    const htmlContent = `
+      <div style="font-family: sans-serif; max-width: 480px; margin: 0 auto; padding: 24px; border: 1px solid #d1fae5; border-radius: 12px;">
+        <h2 style="color: #065f46; margin-top: 0;">Krishi Saathi Marketplace</h2>
+        <p style="color: #374151; font-size: 14px;">Use the unique 6-digit verification code below to sign in:</p>
+        <div style="background: #ecfdf5; border: 1px solid #6ee7b7; border-radius: 8px; padding: 16px; text-align: center; font-size: 28px; font-weight: bold; letter-spacing: 6px; color: #064e3b;">
+          ${input.code}
+        </div>
+        <p style="color: #6b7280; font-size: 12px; margin-top: 16px;">Valid for 10 minutes. Never share this code with anyone.</p>
+      </div>
+    `;
+
+    let lastError = '';
+
+    // 1. Brevo HTTP API (https://api.brevo.com/v3/smtp/email — 300 free emails/day to ANY recipient!)
+    if (brevoKey) {
+      if (!brevoSender) {
+        throw new ServiceUnavailableException(
+          'BREVO_SENDER_EMAIL must also be set in Railway Variables (use the Gmail/email address verified on your Brevo account).',
+        );
+      }
+      try {
+        const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+          method: 'POST',
+          headers: {
+            accept: 'application/json',
+            'api-key': brevoKey,
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify({
+            sender: { name: 'Krishi Saathi Marketplace', email: brevoSender },
+            to: [{ email: input.email }],
+            subject,
+            htmlContent,
+          }),
+        });
+        if (res.ok) return;
+        const errJson = (await res.json().catch(() => ({}))) as { message?: string };
+        lastError = errJson.message || `Brevo HTTP ${res.status}`;
+      } catch (err) {
+        lastError = err instanceof Error ? err.message : 'Brevo network error';
+      }
+    }
+
+    // 2. Resend HTTP API (https://api.resend.com/emails)
+    if (resendKey) {
+      try {
+        const res = await fetch('https://api.resend.com/emails', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${resendKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            from: resendFrom,
+            to: [input.email],
+            subject,
+            html: htmlContent,
+          }),
+        });
+        if (res.ok) return;
+        const errJson = (await res.json().catch(() => ({}))) as { message?: string };
+        lastError = errJson.message || `Resend HTTP ${res.status}`;
+      } catch (err) {
+        lastError = err instanceof Error ? err.message : 'Resend network error';
+      }
+    }
+
+    throw new ServiceUnavailableException(
+      `Unable to send Email OTP (${lastError || 'email provider rejected request'}).`,
+    );
+  }
+
+  peekTestCode(challengeId: string): string | undefined {
+    return process.env.NODE_ENV === 'test' ? this.testEmails.get(challengeId) : undefined;
+  }
+}

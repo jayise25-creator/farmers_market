@@ -6,8 +6,10 @@ import { useRouter } from 'next/navigation';
 import {
   Building2,
   CheckCircle2,
+  Mail,
   MessageSquare,
   ShieldCheck,
+  Smartphone,
   Sprout,
 } from 'lucide-react';
 import { AppShell } from '@/components/app-shell';
@@ -26,7 +28,9 @@ import { Label } from '@/components/ui/label';
 import { ApiClientError } from '@/lib/api/client';
 import {
   type LoginRole,
+  requestEmailOtp,
   requestOtp,
+  verifyEmailOtp,
   verifyOtp,
 } from '@/lib/api/auth';
 import { type DemoPersonaKey, ensureDemoSession } from '@/lib/api/demo';
@@ -81,7 +85,9 @@ export default function LoginPage() {
   const [selectedRole, setSelectedRole] = React.useState<
     'BUYER' | 'VERIFICATION_OFFICER'
   >('BUYER');
+  const [authMethod, setAuthMethod] = React.useState<'EMAIL' | 'PHONE'>('EMAIL');
   const [displayName, setDisplayName] = React.useState('');
+  const [email, setEmail] = React.useState('');
   const [phoneNumber, setPhoneNumber] = React.useState('');
   const [normalizedPhone, setNormalizedPhone] = React.useState('');
   const [challengeId, setChallengeId] = React.useState<string | null>(null);
@@ -98,6 +104,27 @@ export default function LoginPage() {
     setError(null);
     setInfo(null);
     setSubmitting(true);
+
+    if (authMethod === 'EMAIL') {
+      const normalizedEmail = email.trim().toLowerCase();
+      try {
+        const challenge = await requestEmailOtp(normalizedEmail, 'REGISTRATION');
+        setChallengeId(challenge.challengeId);
+        setCode('');
+        setInfo(
+          `A unique 6-digit verification code has been emailed to ${normalizedEmail}. Check your inbox (and spam folder) and enter it below.`,
+        );
+      } catch (err) {
+        setError(
+          err instanceof ApiClientError
+            ? err.message
+            : 'Unable to send Email OTP. Please check your email address.',
+        );
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
 
     const formatted = normalizeE164Phone(phoneNumber.trim());
     setNormalizedPhone(formatted);
@@ -127,13 +154,23 @@ export default function LoginPage() {
     setSubmitting(true);
 
     try {
-      await verifyOtp({
-        challengeId,
-        code: code.trim(),
-        phoneNumber: normalizedPhone || normalizeE164Phone(phoneNumber.trim()),
-        registrationRole: selectedRole,
-        displayName: displayName.trim() || undefined,
-      });
+      if (authMethod === 'EMAIL') {
+        await verifyEmailOtp({
+          challengeId,
+          code: code.trim(),
+          email: email.trim().toLowerCase(),
+          registrationRole: selectedRole,
+          displayName: displayName.trim() || undefined,
+        });
+      } else {
+        await verifyOtp({
+          challengeId,
+          code: code.trim(),
+          phoneNumber: normalizedPhone || normalizeE164Phone(phoneNumber.trim()),
+          registrationRole: selectedRole,
+          displayName: displayName.trim() || undefined,
+        });
+      }
       setInfo(`Signed in as ${activeRoleMeta.title}! Redirecting...`);
       router.push(activeRoleMeta.redirectPath);
     } catch (err) {
@@ -155,7 +192,7 @@ export default function LoginPage() {
             Web Portal Sign In — Buyer &amp; Human Inspector
           </h1>
           <p className="text-sm text-[var(--muted-foreground)]">
-            Select <strong>Buyer</strong> or <strong>Human Inspector / Coordinator</strong> to sign in with mobile OTP.
+            Select <strong>Buyer</strong> or <strong>Human Inspector / Coordinator</strong> to sign in with Email OTP or Mobile SMS OTP.
           </p>
         </div>
 
@@ -222,11 +259,63 @@ export default function LoginPage() {
               </CardTitle>
               <CardDescription>
                 {selectedRole === 'BUYER'
-                  ? 'Sign in with your mobile OTP to browse Human-Verified lots, complete KYC, and place masked bids.'
-                  : 'Sign in as a Human Quality Inspector / Coordinator to verify farmer WhatsApp crop media and KYC cases.'}
+                  ? 'Sign in with a unique OTP sent to your Email or Mobile to browse Human-Verified lots, complete KYC, and place masked bids.'
+                  : 'Sign in as a Human Quality Inspector / Coordinator via Email OTP or Mobile SMS OTP to verify farmer WhatsApp crop media and KYC cases.'}
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
+              {/* Auth Method Toggle: Email OTP vs Mobile SMS OTP */}
+              <div
+                className="grid grid-cols-2 gap-2 rounded-lg border border-[var(--border)] bg-zinc-100/80 p-1"
+                role="tablist"
+                aria-label="Choose OTP delivery method"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={authMethod === 'EMAIL'}
+                  data-testid="login-method-email"
+                  disabled={submitting}
+                  onClick={() => {
+                    setAuthMethod('EMAIL');
+                    setChallengeId(null);
+                    setCode('');
+                    setError(null);
+                    setInfo(null);
+                  }}
+                  className={`flex items-center justify-center gap-1.5 rounded-md px-3 py-2 text-xs font-semibold transition-all cursor-pointer ${
+                    authMethod === 'EMAIL'
+                      ? 'bg-white text-emerald-800 shadow-xs ring-1 ring-emerald-200'
+                      : 'text-zinc-600 hover:text-zinc-900'
+                  }`}
+                >
+                  <Mail className="h-3.5 w-3.5" aria-hidden="true" />
+                  Email OTP
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={authMethod === 'PHONE'}
+                  data-testid="login-method-phone"
+                  disabled={submitting}
+                  onClick={() => {
+                    setAuthMethod('PHONE');
+                    setChallengeId(null);
+                    setCode('');
+                    setError(null);
+                    setInfo(null);
+                  }}
+                  className={`flex items-center justify-center gap-1.5 rounded-md px-3 py-2 text-xs font-semibold transition-all cursor-pointer ${
+                    authMethod === 'PHONE'
+                      ? 'bg-white text-emerald-800 shadow-xs ring-1 ring-emerald-200'
+                      : 'text-zinc-600 hover:text-zinc-900'
+                  }`}
+                >
+                  <Smartphone className="h-3.5 w-3.5" aria-hidden="true" />
+                  Mobile SMS OTP
+                </button>
+              </div>
+
               {error ? (
                 <Alert variant="destructive">
                   <AlertDescription>{error}</AlertDescription>
@@ -257,34 +346,62 @@ export default function LoginPage() {
                     />
                   </div>
 
-                  <div className="space-y-1.5">
-                    <Label htmlFor="phoneNumber">Mobile Number</Label>
-                    <Input
-                      id="phoneNumber"
-                      name="phoneNumber"
-                      data-testid="login-phone-input"
-                      type="tel"
-                      inputMode="tel"
-                      autoComplete="tel"
-                      required
-                      placeholder="+91 98450 12345 or 9845012345"
-                      value={phoneNumber}
-                      onChange={(e) => setPhoneNumber(e.target.value)}
-                    />
-                    <p className="text-xs text-[var(--muted-foreground)]">
-                      10-digit Indian numbers automatically default to +91.
-                    </p>
-                  </div>
+                  {authMethod === 'EMAIL' ? (
+                    <div className="space-y-1.5">
+                      <Label htmlFor="emailAddress">Email Address</Label>
+                      <Input
+                        id="emailAddress"
+                        name="emailAddress"
+                        data-testid="login-email-input"
+                        type="email"
+                        inputMode="email"
+                        autoComplete="email"
+                        required
+                        placeholder="you@example.com"
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                      />
+                      <p className="text-xs text-[var(--muted-foreground)]">
+                        A unique 6-digit verification code will be sent privately to your email inbox.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="space-y-1.5">
+                      <Label htmlFor="phoneNumber">Mobile Number</Label>
+                      <Input
+                        id="phoneNumber"
+                        name="phoneNumber"
+                        data-testid="login-phone-input"
+                        type="tel"
+                        inputMode="tel"
+                        autoComplete="tel"
+                        required
+                        placeholder="+91 98450 12345 or 9845012345"
+                        value={phoneNumber}
+                        onChange={(e) => setPhoneNumber(e.target.value)}
+                      />
+                      <p className="text-xs text-[var(--muted-foreground)]">
+                        10-digit Indian numbers automatically default to +91.
+                      </p>
+                    </div>
+                  )}
 
                   <Button
                     type="submit"
                     data-testid="login-send-otp"
                     className="w-full"
-                    disabled={submitting || phoneNumber.trim().length < 8}
+                    disabled={
+                      submitting ||
+                      (authMethod === 'EMAIL'
+                        ? !email.trim().includes('@')
+                        : phoneNumber.trim().length < 8)
+                    }
                   >
                     {submitting
                       ? 'Sending OTP...'
-                      : `Send Verification OTP (${activeRoleMeta.title})`}
+                      : authMethod === 'EMAIL'
+                        ? `Send OTP to Email (${activeRoleMeta.title})`
+                        : `Send SMS OTP (${activeRoleMeta.title})`}
                   </Button>
                 </form>
               ) : (
@@ -333,7 +450,9 @@ export default function LoginPage() {
                         setInfo(null);
                       }}
                     >
-                      Change Mobile Number
+                      {authMethod === 'EMAIL'
+                        ? 'Change Email Address'
+                        : 'Change Mobile Number'}
                     </Button>
                   </div>
                 </form>

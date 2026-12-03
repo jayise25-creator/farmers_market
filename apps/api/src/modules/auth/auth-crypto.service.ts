@@ -13,7 +13,22 @@ export class AuthCryptoService {
     return normalized;
   }
 
+  normalizeEmail(email: string): string {
+    const normalized = email.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized) || normalized.length > 320) {
+      throw new Error('Valid email address is required.');
+    }
+    return normalized;
+  }
+
+  syntheticPhoneForEmail(email: string): string {
+    const hex = this.hmac(`synth-phone:${this.normalizeEmail(email)}`);
+    const tenDigits = (BigInt(`0x${hex.slice(0, 14)}`) % 9000000000n) + 1000000000n;
+    return `+999${tenDigits.toString()}`;
+  }
+
   phoneHash(phoneNumber: string): string { return this.hmac(`phone:${this.normalizePhone(phoneNumber)}`); }
+  emailHash(email: string): string { return this.hmac(`email:${this.normalizeEmail(email)}`); }
   sourceHash(source: string): string { return this.hmac(`source:${source}`); }
   randomToken(bytes = 32): string { return randomBytes(bytes).toString('base64url'); }
   randomOtp(): string { return String(randomInt(100000, 1000000)); }

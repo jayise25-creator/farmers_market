@@ -8,6 +8,7 @@ export interface AuthVerifyResponse extends AuthTokens {
   roles?: string[];
   displayName?: string | null;
   phoneNumber?: string;
+  email?: string | null;
 }
 
 export interface CurrentUserResponse {
@@ -53,6 +54,48 @@ export async function verifyOtp(input: {
         phoneNumber: input.phoneNumber,
         registrationRole: input.registrationRole ?? 'FARMER',
         ...(input.displayName?.trim() ? { displayName: input.displayName.trim() } : {}),
+      }),
+      skipAuthRefresh: true,
+    },
+  );
+  setStoredTokens({
+    accessToken: result.accessToken,
+    refreshToken: result.refreshToken,
+    sessionId: result.sessionId,
+  });
+  return result;
+}
+
+export async function requestEmailOtp(
+  email: string,
+  purpose: 'LOGIN' | 'REGISTRATION' = 'REGISTRATION',
+): Promise<OtpChallengeResponse> {
+  return apiRequest<OtpChallengeResponse>('/auth/email-otp/challenges', {
+    method: 'POST',
+    body: JSON.stringify({ email: email.trim().toLowerCase(), purpose }),
+    skipAuthRefresh: true,
+  });
+}
+
+export async function verifyEmailOtp(input: {
+  challengeId: string;
+  code: string;
+  email: string;
+  registrationRole?: LoginRole;
+  displayName?: string;
+  phoneNumber?: string;
+}): Promise<AuthVerifyResponse> {
+  const result = await apiRequest<AuthVerifyResponse>(
+    `/auth/email-otp/challenges/${encodeURIComponent(input.challengeId)}/verify`,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        challengeId: input.challengeId,
+        code: input.code,
+        email: input.email.trim().toLowerCase(),
+        registrationRole: input.registrationRole ?? 'BUYER',
+        ...(input.displayName?.trim() ? { displayName: input.displayName.trim() } : {}),
+        ...(input.phoneNumber?.trim() ? { phoneNumber: input.phoneNumber.trim() } : {}),
       }),
       skipAuthRefresh: true,
     },

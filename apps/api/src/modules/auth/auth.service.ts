@@ -5,13 +5,224 @@ import { AppConfigService } from '../../config/app-config.service';
 import { AuthCryptoService } from './auth-crypto.service';
 import { SecurityAuditService } from './security-audit.service';
 import { OTP_DELIVERY_PORT, OtpDeliveryPort } from './otp-delivery.port';
+import { EmailOtpDeliveryService } from './otp-delivery.adapters';
 
 interface SessionMetadata { ip?: string; userAgent?: string; deviceName?: string; requestId?: string; }
 interface TokenPair { accessToken: string; refreshToken: string; sessionId: string; }
 
 @Injectable()
 export class AuthService {
-  constructor(private readonly prisma: PrismaService, private readonly config: AppConfigService, private readonly crypto: AuthCryptoService, private readonly audit: SecurityAuditService, @Inject(OTP_DELIVERY_PORT) private readonly delivery: OtpDeliveryPort) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly config: AppConfigService,
+    private readonly crypto: AuthCryptoService,
+    private readonly audit: SecurityAuditService,
+    @Inject(OTP_DELIVERY_PORT) private readonly delivery: OtpDeliveryPort,
+    private readonly emailDelivery: EmailOtpDeliveryService,
+  ) {}
+
+  async requestEmailOtp(
+    email: string,
+    purpose: OtpPurpose,
+    source: string,
+    metadata: SessionMetadata,
+  ): Promise<{ challengeId: string; expiresAt: Date }> {
+    const normalizedEmail = this.crypto.normalizeEmail(email);
+    const emailHash = this.crypto.emailHash(normalizedEmail);
+    await this.consumeRateLimit('OTP_SEND_EMAIL', emailHash, 5);
+    await this.consumeRateLimit('OTP_SEND_SOURCE', this.crypto.sourceHash(source), 15);
+
+    const user = await this.prisma.user.findUnique({ where: { email: normalizedEmail } });
+    const otp = this.crypto.randomOtp();
+    const challenge = await this.prisma.otpChallenge.create({
+      data: {
+        userId: user?.id,
+        phoneNumberHash: emailHash,
+        phoneLast4: normalizedEmail.slice(0, 4).padEnd(4, '*'),
+        purpose,
+        otpHash: await this.crypto.hashSecret(otp),
+        expiresAt: new Date(Date.now() + this.config.otpTtlSeconds * 1000),
+      },
+    });
+
+    await this.emailDelivery.deliverEmailOtp({
+      email: normalizedEmail,
+      code: otp,
+      challengeId: challenge.id,
+    });
+
+    await this.audit.record({
+      actorUserId: user?.id,
+      action: 'AUTH_EMAIL_OTP_REQUESTED',
+      targetType: 'OtpChallenge',
+      targetId: challenge.id,
+      requestId: metadata.requestId,
+      outcome: 'SUCCESS',
+    });
+
+    return { challengeId: challenge.id, expiresAt: challenge.expiresAt };
+  }
+
+  async verifyEmailOtp(input: {
+    challengeId: string;
+    code: string;
+    email: string;
+    registrationRole?: 'FARMER' | 'BUYER' | 'VERIFICATION_OFFICER';
+    displayName?: string;
+    phoneNumber?: string;
+    metadata: SessionMetadata;
+  }): Promise<TokenPair & { roles: string[]; displayName: string | null; phoneNumber: string; email: string | null }> {
+    const normalizedEmail = this.crypto.normalizeEmail(input.email);
+    const emailHash = this.crypto.emailHash(normalizedEmail);
+    const challenge = await this.prisma.otpChallenge.findUnique({
+      where: { id: input.challengeId },
+    });
+
+    if (
+      !challenge ||
+      challenge.phoneNumberHash !== emailHash ||
+      challenge.status !== OtpChallengeStatus.PENDING ||
+      challenge.expiresAt <= new Date()
+    ) {
+      throw new UnauthorizedException('OTP is invalid or expired.');
+    }
+    if (challenge.attempts >= challenge.maxAttempts) {
+      throw new HttpException('OTP challenge is locked.', HttpStatus.TOO_MANY_REQUESTS);
+    }
+
+    const valid = await this.crypto.verifySecret(challenge.otpHash, input.code);
+    if (!valid) {
+      await this.prisma.otpChallenge.update({
+        where: { id: challenge.id },
+        data: {
+          attempts: { increment: 1 },
+          status:
+            challenge.attempts + 1 >= challenge.maxAttempts
+              ? OtpChallengeStatus.LOCKED
+              : OtpChallengeStatus.PENDING,
+        },
+      });
+      await this.audit.record({
+        action: 'AUTH_EMAIL_OTP_VERIFICATION_FAILED',
+        targetType: 'OtpChallenge',
+        targetId: challenge.id,
+        requestId: input.metadata.requestId,
+        outcome: 'DENIED',
+      });
+      throw new UnauthorizedException('OTP is invalid or expired.');
+    }
+
+    const roleDescriptions: Record<'FARMER' | 'BUYER' | 'VERIFICATION_OFFICER', string> = {
+      FARMER: 'Manage a farmer profile, farms, produce, and sale decisions.',
+      BUYER: 'Discover permitted listings and participate after later eligibility approval.',
+      VERIFICATION_OFFICER: 'Review authorised verification evidence and inspect crop quality.',
+    };
+
+    const optionalPhone = input.phoneNumber?.trim()
+      ? this.crypto.normalizePhone(input.phoneNumber.trim())
+      : undefined;
+
+    const { user, assignedRoles } = await this.prisma.$transaction(async (tx) => {
+      let account = await tx.user.findUnique({ where: { email: normalizedEmail } });
+      if (!account && optionalPhone) {
+        const byPhone = await tx.user.findUnique({ where: { phoneNumber: optionalPhone } });
+        if (byPhone) {
+          account = await tx.user.update({
+            where: { id: byPhone.id },
+            data: { email: normalizedEmail },
+          });
+        }
+      }
+
+      if (!account && challenge.purpose !== OtpPurpose.REGISTRATION) {
+        throw new UnauthorizedException('OTP is invalid or expired.');
+      }
+
+      const roleCode = input.registrationRole ?? 'BUYER';
+      const role = await tx.role.upsert({
+        where: { code: roleCode },
+        update: {},
+        create: { code: roleCode, description: roleDescriptions[roleCode] },
+      });
+
+      if (!account) {
+        const phoneToAssign = optionalPhone ?? this.crypto.syntheticPhoneForEmail(normalizedEmail);
+        account = await tx.user.create({
+          data: {
+            phoneNumber: phoneToAssign,
+            email: normalizedEmail,
+            displayName: input.displayName?.trim() || normalizedEmail.split('@')[0] || null,
+            roles: { create: { roleId: role.id } },
+          },
+        });
+      } else {
+        if (input.displayName?.trim() && !account.displayName) {
+          account = await tx.user.update({
+            where: { id: account.id },
+            data: { displayName: input.displayName.trim() },
+          });
+        }
+        if (input.registrationRole) {
+          await tx.userRole.upsert({
+            where: { userId_roleId: { userId: account.id, roleId: role.id } },
+            update: {},
+            create: { userId: account.id, roleId: role.id },
+          });
+        }
+      }
+
+      if (roleCode === 'FARMER') {
+        await tx.farmerProfile.upsert({
+          where: { userId: account.id },
+          update: {},
+          create: { userId: account.id },
+        });
+      } else if (roleCode === 'BUYER') {
+        await tx.buyerProfile.upsert({
+          where: { userId: account.id },
+          update: { contactEmail: normalizedEmail },
+          create: { userId: account.id, contactEmail: normalizedEmail },
+        });
+      }
+
+      if (account.status !== 'ACTIVE') {
+        throw new ForbiddenException('Account is not active.');
+      }
+
+      await tx.otpChallenge.update({
+        where: { id: challenge.id },
+        data: {
+          status: OtpChallengeStatus.VERIFIED,
+          verifiedAt: new Date(),
+          userId: account.id,
+        },
+      });
+
+      const userRoles = await tx.userRole.findMany({
+        where: { userId: account.id },
+        include: { role: true },
+      });
+      return { user: account, assignedRoles: userRoles.map((ur) => ur.role.code) };
+    });
+
+    const tokens = await this.createSession(user, input.metadata);
+    await this.audit.record({
+      actorUserId: user.id,
+      action: 'AUTH_EMAIL_OTP_VERIFIED',
+      targetType: 'User',
+      targetId: user.id,
+      requestId: input.metadata.requestId,
+      outcome: 'SUCCESS',
+    });
+
+    return {
+      ...tokens,
+      roles: assignedRoles,
+      displayName: user.displayName,
+      phoneNumber: user.phoneNumber,
+      email: user.email,
+    };
+  }
 
   async requestOtp(phoneNumber: string, purpose: OtpPurpose, source: string, metadata: SessionMetadata): Promise<{ challengeId: string; expiresAt: Date }> {
     const normalized = this.crypto.normalizePhone(phoneNumber);

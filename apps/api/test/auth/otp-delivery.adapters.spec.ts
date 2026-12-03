@@ -1,7 +1,10 @@
 import { ServiceUnavailableException } from '@nestjs/common';
+import { AppConfigService } from '../../src/config/app-config.service';
+import { AuthCryptoService } from '../../src/modules/auth/auth-crypto.service';
 import { selectOtpDeliveryAdapter } from '../../src/modules/auth/auth.module';
 import {
   ConsoleDevOtpDeliveryAdapter,
+  EmailOtpDeliveryService,
   extractIndianMobile10Digits,
   Fast2SmsAndWhatsAppOtpDeliveryAdapter,
   TestOtpCaptureAdapter,
@@ -121,5 +124,143 @@ describe('OTP delivery adapter selection and ConsoleDevOtpDeliveryAdapter', () =
       if (origKey !== undefined) process.env.FAST2SMS_API_KEY = origKey;
       if (origWa !== undefined) process.env.WHATSAPP_ACCESS_TOKEN = origWa;
     }
+  });
+
+  it('delivers Email OTP via Brevo HTTPS API in production when BREVO_API_KEY and BREVO_SENDER_EMAIL are set', async () => {
+    const origEnv = process.env.NODE_ENV;
+    const origBrevoKey = process.env.BREVO_API_KEY;
+    const origBrevoSender = process.env.BREVO_SENDER_EMAIL;
+    const origResendKey = process.env.RESEND_API_KEY;
+    const origFetch = global.fetch;
+    try {
+      process.env.NODE_ENV = 'production';
+      process.env.BREVO_API_KEY = 'xkeysib-test-brevo-key';
+      process.env.BREVO_SENDER_EMAIL = 'kisansetu@gmail.com';
+      delete process.env.RESEND_API_KEY;
+
+      const mockFetch = jest.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({ messageId: '<msg-1@brevo>' }),
+      });
+      global.fetch = mockFetch as unknown as typeof fetch;
+
+      const service = new EmailOtpDeliveryService();
+      await service.deliverEmailOtp({
+        email: 'buyer@example.com',
+        code: '839201',
+        challengeId: 'ch-brevo-1',
+      });
+
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      const [url, init] = mockFetch.mock.calls[0] as [string, RequestInit];
+      expect(url).toBe('https://api.brevo.com/v3/smtp/email');
+      expect((init.headers as Record<string, string>)['api-key']).toBe('xkeysib-test-brevo-key');
+      const parsedBody = JSON.parse(String(init.body)) as {
+        sender: { email: string };
+        to: Array<{ email: string }>;
+        subject: string;
+        htmlContent: string;
+      };
+      expect(parsedBody.sender.email).toBe('kisansetu@gmail.com');
+      expect(parsedBody.to).toEqual([{ email: 'buyer@example.com' }]);
+      expect(parsedBody.subject).toContain('839201');
+      expect(parsedBody.htmlContent).toContain('839201');
+    } finally {
+      process.env.NODE_ENV = origEnv;
+      if (origBrevoKey === undefined) delete process.env.BREVO_API_KEY;
+      else process.env.BREVO_API_KEY = origBrevoKey;
+      if (origBrevoSender === undefined) delete process.env.BREVO_SENDER_EMAIL;
+      else process.env.BREVO_SENDER_EMAIL = origBrevoSender;
+      if (origResendKey === undefined) delete process.env.RESEND_API_KEY;
+      else process.env.RESEND_API_KEY = origResendKey;
+      global.fetch = origFetch;
+    }
+  });
+
+  it('delivers Email OTP via Resend HTTPS API in production when RESEND_API_KEY is set', async () => {
+    const origEnv = process.env.NODE_ENV;
+    const origBrevoKey = process.env.BREVO_API_KEY;
+    const origResendKey = process.env.RESEND_API_KEY;
+    const origFetch = global.fetch;
+    try {
+      process.env.NODE_ENV = 'production';
+      delete process.env.BREVO_API_KEY;
+      process.env.RESEND_API_KEY = 're_test_resend_key';
+
+      const mockFetch = jest.fn().mockResolvedValue({
+        ok: true,
+        json: async () => ({ id: 'email_123' }),
+      });
+      global.fetch = mockFetch as unknown as typeof fetch;
+
+      const service = new EmailOtpDeliveryService();
+      await service.deliverEmailOtp({
+        email: 'inspector@example.com',
+        code: '592041',
+        challengeId: 'ch-resend-1',
+      });
+
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      const [url, init] = mockFetch.mock.calls[0] as [string, RequestInit];
+      expect(url).toBe('https://api.resend.com/emails');
+      expect((init.headers as Record<string, string>).Authorization).toBe(
+        'Bearer re_test_resend_key',
+      );
+      const parsedBody = JSON.parse(String(init.body)) as {
+        to: string[];
+        subject: string;
+      };
+      expect(parsedBody.to).toEqual(['inspector@example.com']);
+      expect(parsedBody.subject).toContain('592041');
+    } finally {
+      process.env.NODE_ENV = origEnv;
+      if (origBrevoKey === undefined) delete process.env.BREVO_API_KEY;
+      else process.env.BREVO_API_KEY = origBrevoKey;
+      if (origResendKey === undefined) delete process.env.RESEND_API_KEY;
+      else process.env.RESEND_API_KEY = origResendKey;
+      global.fetch = origFetch;
+    }
+  });
+
+  it('rejects Email OTP in production when neither BREVO_API_KEY nor RESEND_API_KEY is configured', async () => {
+    const origEnv = process.env.NODE_ENV;
+    const origBrevoKey = process.env.BREVO_API_KEY;
+    const origResendKey = process.env.RESEND_API_KEY;
+    try {
+      process.env.NODE_ENV = 'production';
+      delete process.env.BREVO_API_KEY;
+      delete process.env.RESEND_API_KEY;
+
+      const service = new EmailOtpDeliveryService();
+      await expect(
+        service.deliverEmailOtp({
+          email: 'user@example.com',
+          code: '123456',
+          challengeId: 'ch-unconfigured-email',
+        }),
+      ).rejects.toThrow(ServiceUnavailableException);
+    } finally {
+      process.env.NODE_ENV = origEnv;
+      if (origBrevoKey !== undefined) process.env.BREVO_API_KEY = origBrevoKey;
+      if (origResendKey !== undefined) process.env.RESEND_API_KEY = origResendKey;
+    }
+  });
+
+  it('normalizes email addresses and derives deterministic E.164 synthetic phone numbers', () => {
+    const mockConfig = {
+      authPepper: 'test-pepper-secret-0123456789abcdef',
+    } as unknown as AppConfigService;
+    const crypto = new AuthCryptoService(mockConfig);
+
+    expect(crypto.normalizeEmail('  Buyer.One@Example.COM ')).toBe('buyer.one@example.com');
+    expect(() => crypto.normalizeEmail('invalid-email')).toThrow();
+
+    const hashA = crypto.emailHash('Buyer.One@Example.com');
+    const hashB = crypto.emailHash('buyer.one@example.com');
+    expect(hashA).toBe(hashB);
+
+    const synthPhone = crypto.syntheticPhoneForEmail('buyer.one@example.com');
+    expect(synthPhone).toMatch(/^\+999\d{10}$/);
+    expect(crypto.syntheticPhoneForEmail('BUYER.ONE@example.com')).toBe(synthPhone);
   });
 });

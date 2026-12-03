@@ -8,6 +8,7 @@ import { SecurityAuditService } from './security-audit.service';
 import { OTP_DELIVERY_PORT, OtpDeliveryPort } from './otp-delivery.port';
 import {
   ConsoleDevOtpDeliveryAdapter,
+  EmailOtpDeliveryService,
   Fast2SmsAndWhatsAppOtpDeliveryAdapter,
   TestOtpCaptureAdapter,
   UnconfiguredOtpDeliveryAdapter,
@@ -46,6 +47,7 @@ export function selectOtpDeliveryAdapter(
     ConsoleDevOtpDeliveryAdapter,
     UnconfiguredOtpDeliveryAdapter,
     Fast2SmsAndWhatsAppOtpDeliveryAdapter,
+    EmailOtpDeliveryService,
     {
       provide: OTP_DELIVERY_PORT,
       useFactory: (
@@ -83,6 +85,7 @@ export function selectOtpDeliveryAdapter(
     TestOtpCaptureAdapter,
     ConsoleDevOtpDeliveryAdapter,
     Fast2SmsAndWhatsAppOtpDeliveryAdapter,
+    EmailOtpDeliveryService,
   ],
 })
 export class AuthModule {}
