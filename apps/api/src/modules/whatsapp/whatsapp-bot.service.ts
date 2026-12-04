@@ -192,8 +192,9 @@ export class WhatsAppBotService {
       }
     }
 
-    // Auto-switch locale immediately when farmer writes in Hindi/Hinglish/Kannada/Kanglish
-    if (effectiveText) {
+    // Auto-switch locale immediately to match whichever language the farmer typed/spoke in
+    // (Skip on button clicks so tapping a button preserves the active language unless LOCALE:* is tapped)
+    if (effectiveText && !msg.buttonAction) {
       const quickLoc = detectMessageLocale(effectiveText);
       if (quickLoc && quickLoc !== locale) {
         locale = quickLoc;

@@ -2,6 +2,7 @@ import {
   AiService,
   buildDeterministicFaqReply,
   buildOffTopicPoliteReply,
+  detectMessageLocale,
   deterministicExtractFromText,
   isFarmerQuestionOrDoubt,
   isUnrelatedOffTopicMessage,
@@ -333,5 +334,28 @@ describe('AiService advisory crop grading and multilingual extraction', () => {
 
     // Zero Gemini API calls spent across off-topic, FAQ, and standard crop listings!
     expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it('strictly matches reply language to whichever language the farmer types in (EN <-> HI <-> KN) while keeping active locale on bare numbers', () => {
+    expect(detectMessageLocale('Hi')).toBe('en');
+    expect(detectMessageLocale('Hello')).toBe('en');
+    expect(detectMessageLocale('I want to sell 500 kg onion at ₹35/kg for 6 hours')).toBe('en');
+    expect(detectMessageLocale('Can buyers see my phone number?')).toBe('en');
+    expect(detectMessageLocale('What is codex')).toBe('en');
+
+    expect(detectMessageLocale('नमस्ते')).toBe('hi');
+    expect(detectMessageLocale('Namaste')).toBe('hi');
+    expect(detectMessageLocale('मेरे पास 500 किलो प्याज है')).toBe('hi');
+    expect(detectMessageLocale('Mere paas 500 kilo pyaz hai')).toBe('hi');
+    expect(detectMessageLocale('Aaj mausam kaisa hai?')).toBe('hi');
+
+    expect(detectMessageLocale('ನಮಸ್ಕಾರ')).toBe('kn');
+    expect(detectMessageLocale('Namaskara')).toBe('kn');
+    expect(detectMessageLocale('ನನ್ನ ಬಳಿ 500 ಕೆಜಿ ಈರುಳ್ಳಿ ಇದೆ')).toBe('kn');
+
+    // Bare numbers / universal metric units preserve whatever language is currently active
+    expect(detectMessageLocale('1500')).toBeUndefined();
+    expect(detectMessageLocale('500 kg')).toBeUndefined();
+    expect(detectMessageLocale('₹185/kg')).toBeUndefined();
   });
 });

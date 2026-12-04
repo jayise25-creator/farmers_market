@@ -286,7 +286,7 @@ export function detectMessageLocale(rawText: string): SupportedFarmerLocale | un
   const lower = rawText.toLowerCase();
   // Romanized Kannada (Kanglish) markers
   if (
-    /\b(nanna|nanage|ide|bele|gante|menasinakayi|eerulli|togari|beku|maadi|yake|hege)\b/.test(
+    /\b(namaskara|nanna|nanage|ide|bele|gante|menasinakayi|eerulli|togari|beku|maadi|yake|hege|eshtu)\b/.test(
       lower,
     )
   ) {
@@ -294,12 +294,28 @@ export function detectMessageLocale(rawText: string): SupportedFarmerLocale | un
   }
   // Romanized Hindi (Hinglish) markers
   if (
-    /\b(mere\s+paas|mujhe|bechna|rupaye|ghante|ghanta|bhav|bhaav|kilo\s+hai|hai\b|kya|kaise|kitna|pasand|fasal|tamatar|pyaz|mirch)\b/.test(
+    /\b(namaste|namaskar|mere|mera|meri|mujhe|hum|apna|bechna|kharidna|rupaye|ghante|ghanta|bhav|bhaav|hai|hain|nahi|kya|kaun|kahan|kab|kyun|kaise|kaisa|kaisi|kitna|kitne|agar|pasand|fasal|lagta|lagega|mausam|aaj|batao|bataye|dhanyawad|tamatar|pyaz|pyaaz|mirch|mirchi|haldi|gehu|gehun|chawal|adrak|lahsun|lehsun|kanda|aloo)\b/.test(
       lower,
     )
   ) {
     return 'hi';
   }
+
+  // If the message contains actual English words (ignoring bare numbers & metric units like "500 kg" / "35 rs"),
+  // classify explicitly as English ('en') so switching back to English always replies in English!
+  const nonUnitEnglishWords = lower
+    .replace(/[^a-z\s]/g, ' ')
+    .split(/\s+/)
+    .filter(
+      (w) =>
+        w.length >= 2 &&
+        !/^(kg|kgs|gm|qtl|rs|inr|hr|hrs|km|mm)$/.test(w),
+    );
+
+  if (nonUnitEnglishWords.length > 0) {
+    return 'en';
+  }
+
   return undefined;
 }
 
