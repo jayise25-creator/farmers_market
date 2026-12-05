@@ -588,3 +588,265 @@ export function buildNewAnonymousBidWhatsAppReply(
     ],
   };
 }
+
+export function buildFarmerOnboardStep1NameReply(
+  locale: DemoWhatsAppLocale,
+  profileName?: string,
+): { text: string; buttons: EngineButton[] } {
+  const cleanName =
+    profileName && profileName.trim().toLowerCase() !== 'farmer'
+      ? profileName.trim()
+      : '';
+
+  const langBtn: EngineButton =
+    locale === 'en'
+      ? { label: '🌐 हिन्दी', action: 'LOCALE:hi' }
+      : locale === 'hi'
+        ? { label: '🌐 ಕನ್ನಡ', action: 'LOCALE:kn' }
+        : { label: '🌐 English', action: 'LOCALE:en' };
+
+  const buttons: EngineButton[] = cleanName
+    ? [
+        {
+          label:
+            locale === 'hi'
+              ? `✅ ${cleanName.slice(0, 14)}`
+              : locale === 'kn'
+                ? `✅ ${cleanName.slice(0, 14)}`
+                : `✅ ${cleanName.slice(0, 15)}`,
+          action: 'ONBOARD_USE_NAME',
+        },
+        langBtn,
+      ]
+    : [langBtn];
+
+  if (locale === 'hi') {
+    return {
+      text:
+        `🌾 *नमस्ते! कृषि साथी (Krishi Saathi) में आपका स्वागत है।*\n\n` +
+        `आप पहली बार चैट कर रहे हैं — हम आपका प्रोफ़ाइल *मानव निरीक्षक (Human Inspector)* जांच कतार में जोड़ेंगे ताकि आप सुरक्षित रूप से फसल बेच सकें।\n\n` +
+        `👤 *चरण 1/3 — कृपया अपना पूरा नाम लिखें:*\n_(जैसे: बसवराज पाटिल)_`,
+      buttons,
+    };
+  }
+  if (locale === 'kn') {
+    return {
+      text:
+        `🌾 *ನಮಸ್ಕಾರ! ಕೃಷಿ ಸಾಥಿಗೆ (Krishi Saathi) ಸ್ವಾಗತ.*\n\n` +
+        `ಇದು ನಿಮ್ಮ ಮೊದಲ ಚಾಟ್ ಆಗಿರುವುದರಿಂದ, *ಮಾನವ ಪರಿಶೀಲನಾ ಅಧಿಕಾರಿ (Human Inspector)* ಪರಿಶೀಲನೆಗಾಗಿ 30 ಸೆಕೆಂಡ್‌ಗಳ ಸರಳ ವಿವರ ಪಡೆಯೋಣ.\n\n` +
+        `👤 *ಹಂತ 1/3 — ದಯವಿಟ್ಟು ನಿಮ್ಮ ಪೂರ್ಣ ಹೆಸರನ್ನು ಟೈಪ್ ಮಾಡಿ:*\n_(ಉದಾ: ಬಸವರಾಜ ಪಾಟೀಲ್)_`,
+      buttons,
+    };
+  }
+  return {
+    text:
+      `🌾 *Namaste! Welcome to Krishi Saathi Marketplace.*\n\n` +
+      `Since this is your first chat, let's collect a few quick details to add your profile to our *Human Inspector Verification Queue*.\n\n` +
+      `👤 *Step 1/3 — What is your Full Name?*\n_(e.g. Basavaraj Patil${cleanName ? `, or tap "${cleanName}" below` : ''})_`,
+    buttons,
+  };
+}
+
+export function buildFarmerOnboardStep2LocationReply(
+  locale: DemoWhatsAppLocale,
+  farmerName: string,
+): { text: string; buttons: EngineButton[] } {
+  if (locale === 'hi') {
+    return {
+      text:
+        `📍 *चरण 2/3 — धन्यवाद, ${farmerName} जी!*\n\n` +
+        `आपका गाँव / तालुका, ज़िला और राज्य कौन सा है?\n_(उदाहरण: हावेरी, कर्नाटक या नासिक, महाराष्ट्र)_`,
+      buttons: [{ label: '🌐 English', action: 'LOCALE:en' }],
+    };
+  }
+  if (locale === 'kn') {
+    return {
+      text:
+        `📍 *ಹಂತ 2/3 — ಧನ್ಯವಾದಗಳು, ${farmerName} ಅವರೇ!*\n\n` +
+        `ನಿಮ್ಮ ಗ್ರಾಮ / ತಾಲೂಕು, ಜಿಲ್ಲೆ ಮತ್ತು ರಾಜ್ಯ ಯಾವುದು?\n_(ಉದಾಹರಣೆ: ಹಾವೇರಿ, ಕರ್ನಾಟಕ ಅಥವಾ ಕಲಬುರಗಿ)_`,
+      buttons: [{ label: '🌐 English', action: 'LOCALE:en' }],
+    };
+  }
+  return {
+    text:
+      `📍 *Step 2/3 — Nice to meet you, ${farmerName}!*\n\n` +
+      `Which *Village / Taluk, District & State* is your farm located in?\n_(Example: Haveri, Karnataka or Nashik, Maharashtra)_`,
+    buttons: [{ label: '🌐 हिन्दी', action: 'LOCALE:hi' }],
+  };
+}
+
+export function buildFarmerOnboardStep3CropsReply(
+  locale: DemoWhatsAppLocale,
+  location: string,
+): { text: string; buttons: EngineButton[] } {
+  if (locale === 'hi') {
+    return {
+      text:
+        `🌱 *चरण 3/3 — खेत और मुख्य फसल (${location})*\n\n` +
+        `आप मुख्य रूप से कौन सी फसलें उगाते हैं और कितनी एकड़ ज़मीन / उत्पादन है?\n_(जैसे: ब्याडगी मिर्च और प्याज, 4 एकड़ — या नीचे विकल्प चुनें)_`,
+      buttons: [
+        { label: '🌶️ मिर्च / प्याज', action: 'ONBOARD_CROPS:Chilli & Onion' },
+        { label: '🌾 अनाज / दालें', action: 'ONBOARD_CROPS:Grains & Pulses' },
+        { label: '🥬 फल / सब्जियां', action: 'ONBOARD_CROPS:Fruits & Vegetables' },
+      ],
+    };
+  }
+  if (locale === 'kn') {
+    return {
+      text:
+        `🌱 *ಹಂತ 3/3 — ಜಮೀನು ಮತ್ತು ಮುಖ್ಯ ಬೆಳೆಗಳು (${location})*\n\n` +
+        `ನೀವು ಮುಖ್ಯವಾಗಿ ಯಾವ ಬೆಳೆಗಳನ್ನು ಬೆಳೆಯುತ್ತೀರಿ ಮತ್ತು ಎಷ್ಟು ಎಕರೆ ಜಮೀನಿದೆ?\n_(ಉದಾ: ಬ್ಯಾಡಗಿ ಮೆಣಸಿನಕಾಯಿ ಮತ್ತು ಈರುಳ್ಳಿ, 4 ಎಕರೆ — ಅಥವಾ ಕೆಳಗೆ ಆಯ್ಕೆಮಾಡಿ)_`,
+      buttons: [
+        { label: '🌶️ ಮೆಣಸಿನಕಾಯಿ / ಈರುಳ್ಳಿ', action: 'ONBOARD_CROPS:Chilli & Onion' },
+        { label: '🌾 ಧಾನ್ಯ / ಬೇಳೆಕಾಳು', action: 'ONBOARD_CROPS:Grains & Pulses' },
+        { label: '🥬 ತರಕಾರಿ / ಹಣ್ಣು', action: 'ONBOARD_CROPS:Fruits & Vegetables' },
+      ],
+    };
+  }
+  return {
+    text:
+      `🌱 *Step 3/3 — Farm & Primary Crops (${location})*\n\n` +
+      `What crops do you primarily grow & roughly how many acres / quintals per season?\n_(Example: Byadgi Chilli & Onion, 4 acres — or tap a quick option below)_`,
+    buttons: [
+      { label: '🌶️ Chilli / Onion', action: 'ONBOARD_CROPS:Chilli & Onion' },
+      { label: '🌾 Grains / Pulses', action: 'ONBOARD_CROPS:Grains & Pulses' },
+      { label: '🥬 Fruits / Veg', action: 'ONBOARD_CROPS:Fruits & Vegetables' },
+    ],
+  };
+}
+
+export function buildFarmerOnboardQueuedReply(
+  locale: DemoWhatsAppLocale,
+  params: {
+    farmerName: string;
+    location: string;
+    crops: string;
+    storedPhone: string;
+    caseId: string;
+  },
+): { text: string; buttons: EngineButton[] } {
+  const shortRef = params.caseId.slice(0, 8).toUpperCase();
+  if (locale === 'hi') {
+    return {
+      text:
+        `✅ *धन्यवाद, ${params.farmerName} जी! आपका किसान विवरण मानव निरीक्षक (Human Inspector) जांच कतार में जोड़ दिया गया है।*\n\n` +
+        `• *प्रकरण आईडी:* #KYCF-${shortRef}\n` +
+        `• *स्थान:* ${params.location}\n` +
+        `• *फसल / खेत:* ${params.crops}\n` +
+        `• *फोन:* ${params.storedPhone}\n\n` +
+        `👩‍🔬 *मानव निरीक्षक (Human Inspector)* जल्द ही आपका प्रोफ़ाइल सत्यापित करके आपको यहीं व्हाट्सएप पर सूचित करेंगे। तब तक आप अपनी पहली फसल भी सूचीबद्ध कर सकते हैं!`,
+      buttons: [
+        { label: '🌾 फसल बेचें', action: 'REAL_START_LISTING' },
+        { label: '📊 स्थिति देखें', action: 'REAL_CHECK_BIDS' },
+      ],
+    };
+  }
+  if (locale === 'kn') {
+    return {
+      text:
+        `✅ *ಧನ್ಯವಾದಗಳು, ${params.farmerName}! ನಿಮ್ಮ ವಿವರಗಳನ್ನು ಮಾನವ ಪರಿಶೀಲನಾ ಅಧಿಕಾರಿ (Human Inspector) ಸರದಿಗೆ ಸೇರಿಸಲಾಗಿದೆ.*\n\n` +
+        `• *ಪ್ರಕರಣ ಸಂಖ್ಯೆ:* #KYCF-${shortRef}\n` +
+        `• *ಸ್ಥಳ:* ${params.location}\n` +
+        `• *ಬೆಳೆ / ಜಮೀನು:* ${params.crops}\n` +
+        `• *ಫೋನ್:* ${params.storedPhone}\n\n` +
+        `👩‍🔬 *ಮಾನವ ಅಧಿಕಾರಿ* ಶೀಘ್ರದಲ್ಲೇ ನಿಮ್ಮ ಪ್ರೊಫೈಲ್ ಪರಿಶೀಲಿಸಿ ಇಲ್ಲಿಯೇ ವಾಟ್ಸಾಪ್‌ನಲ್ಲಿ ತಿಳಿಸುತ್ತಾರೆ. ಅಲ್ಲಿಯವರೆಗೆ ನೀವು ಬೆಳೆ ಪಟ್ಟಿ ಮಾಡಲು ಸಹ ಪ್ರಾರಂಭಿಸಬಹುದು!`,
+      buttons: [
+        { label: '🌾 ಬೆಳೆ ಪಟ್ಟಿ ಮಾಡಿ', action: 'REAL_START_LISTING' },
+        { label: '📊 ಸ್ಥಿತಿ ನೋಡಿ', action: 'REAL_CHECK_BIDS' },
+      ],
+    };
+  }
+  return {
+    text:
+      `✅ *Thank you, ${params.farmerName}! You have been added to the Human Inspector Verification Queue.*\n\n` +
+      `• *Ticket ID:* #KYCF-${shortRef}\n` +
+      `• *Location:* ${params.location}\n` +
+      `• *Farm / Crops:* ${params.crops}\n` +
+      `• *WhatsApp:* ${params.storedPhone}\n\n` +
+      `👩‍🔬 A *Human Inspector* will review and verify your farmer profile shortly and notify you right here on WhatsApp. Meanwhile, you can tap below to prepare a crop listing!`,
+    buttons: [
+      { label: '🌾 List New Crop', action: 'REAL_START_LISTING' },
+      { label: '📊 Check My Bids', action: 'REAL_CHECK_BIDS' },
+    ],
+  };
+}
+
+export function buildFarmerVerificationDecisionWhatsAppReply(
+  locale: DemoWhatsAppLocale,
+  params: {
+    farmerName: string;
+    decision: 'APPROVED' | 'MORE_INFO_REQUESTED' | 'REJECTED';
+    notes?: string | null;
+  },
+): { text: string; buttons: EngineButton[] } {
+  const noteLine = params.notes?.trim() ? `\n• *Inspector Note:* ${params.notes.trim()}` : '';
+  if (params.decision === 'APPROVED') {
+    if (locale === 'hi') {
+      return {
+        text:
+          `🎉 *बधाई हो ${params.farmerName} जी! मानव निरीक्षक ने आपका किसान प्रोफ़ाइल सत्यापित (Verified) कर दिया है।*${noteLine}\n\n` +
+          `अब आप अपनी फसलें सूचीबद्ध करके गुप्त खरीदारों से सर्वोत्तम शुद्ध नकद (Best Net Payout) बोलियां प्राप्त कर सकते हैं।`,
+        buttons: [
+          { label: '🌾 नई फसल बेचें', action: 'REAL_START_LISTING' },
+          { label: '📊 बोलियां देखें', action: 'REAL_CHECK_BIDS' },
+        ],
+      };
+    }
+    if (locale === 'kn') {
+      return {
+        text:
+          `🎉 *ಅಭಿನಂದನೆಗಳು ${params.farmerName}! ಮಾನವ ಅಧಿಕಾರಿ ನಿಮ್ಮ ರೈತ ಪ್ರೊಫೈಲ್ ಅನ್ನು ದೃಢೀಕರಿಸಿದ್ದಾರೆ (Verified).*${noteLine}\n\n` +
+          `ಈಗ ನೀವು ನಿಮ್ಮ ಬೆಳೆಗಳನ್ನು ಪಟ್ಟಿ ಮಾಡಿ ಅನಾಮಧೇಯ ಖರೀದಿದಾರರಿಂದ ಉತ್ತಮ ಬಿಡ್‌ಗಳನ್ನು ಪಡೆಯಬಹುದು!`,
+        buttons: [
+          { label: '🌾 ಬೆಳೆ ಪಟ್ಟಿ ಮಾಡಿ', action: 'REAL_START_LISTING' },
+          { label: '📊 ಬಿಡ್ ನೋಡಿ', action: 'REAL_CHECK_BIDS' },
+        ],
+      };
+    }
+    return {
+      text:
+        `🎉 *Verified! Welcome aboard, ${params.farmerName}.*\n` +
+        `A *Human Inspector* has verified your Farmer Profile.${noteLine}\n\n` +
+        `You are ready to list your harvest and receive Net-Payout-ranked bids from anonymous verified buyers!`,
+      buttons: [
+        { label: '🌾 List New Crop', action: 'REAL_START_LISTING' },
+        { label: '📊 Check My Bids', action: 'REAL_CHECK_BIDS' },
+      ],
+    };
+  }
+
+  if (params.decision === 'MORE_INFO_REQUESTED') {
+    if (locale === 'hi') {
+      return {
+        text:
+          `⚠️ *मानव निरीक्षक को आपके किसान सत्यापन के लिए थोड़ी और जानकारी चाहिए*${noteLine}\n\n` +
+          `कृपया अपनी अतिरिक्त जानकारी यहीं व्हाट्सएप संदेश में भेजें।`,
+        buttons: [{ label: '🌐 English', action: 'LOCALE:en' }],
+      };
+    }
+    if (locale === 'kn') {
+      return {
+        text:
+          `⚠️ *ರೈತ ಪರಿಶೀಲನೆಗಾಗಿ ಮಾನವ ಅಧಿಕಾರಿ ಹೆಚ್ಚುವರಿ ಮಾಹಿತಿ ಕೇಳಿದ್ದಾರೆ*${noteLine}\n\n` +
+          `ದಯವಿಟ್ಟು ಕೇಳಿದ ಮಾಹಿತಿಯನ್ನು ಇದೇ ವಾಟ್ಸಾಪ್ ಚಾಟ್‌ನಲ್ಲಿ ಕಳುಹಿಸಿ.`,
+        buttons: [{ label: '🌐 English', action: 'LOCALE:en' }],
+      };
+    }
+    return {
+      text:
+        `⚠️ *Human Inspector Needs Additional Details for Your Verification*${noteLine}\n\n` +
+        `Please reply right here on WhatsApp with the requested details so the inspector can complete your verification.`,
+      buttons: [],
+    };
+  }
+
+  return {
+    text:
+      locale === 'hi'
+        ? `❌ *किसान सत्यापन अपडेट:* आपका आवेदन अभी स्वीकृत नहीं हो सका।${noteLine}`
+        : locale === 'kn'
+          ? `❌ *ರೈತ ಪರಿಶೀಲನೆ ಮಾಹಿತಿ:* ನಿಮ್ಮ ಅರ್ಜಿಯನ್ನು ಈ ಬಾರಿ ಅನುಮೋದಿಸಲಾಗಲಿಲ್ಲ.${noteLine}`
+          : `❌ *Farmer Verification Update:* Your verification request could not be approved at this time.${noteLine}`,
+    buttons: [],
+  };
+}

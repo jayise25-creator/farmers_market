@@ -1,4 +1,13 @@
 import { createHmac } from 'node:crypto';
+import {
+  VerificationAuditAction,
+  VerificationDocumentType,
+  VerificationStatus,
+  VerificationSubjectType,
+  VerificationSubmissionStatus,
+  VerificationType,
+} from '@prisma/client';
+import { MarketplaceService } from '../../src/modules/marketplace/marketplace.service';
 import { MetaWhatsAppClient } from '../../src/modules/whatsapp/meta-whatsapp.client';
 import { WhatsAppBotService } from '../../src/modules/whatsapp/whatsapp-bot.service';
 import { WhatsAppController } from '../../src/modules/whatsapp/whatsapp.controller';
@@ -247,5 +256,283 @@ describe('Meta WhatsApp Cloud API formatting, HMAC signature, and webhook verifi
       data: { deliveryStatus: 'FAILED' },
     });
     expect(client.getStatus().lastError).toContain('#131047');
+  });
+
+  it('walks a first-time WhatsApp farmer through 3-step onboarding and queues a FARMER VerificationCase for the Human Inspector', async () => {
+    const state = {
+      user: {
+        id: 'farmer-user-1',
+        phoneNumber: '+91 82606 89877',
+        displayName: 'WhatsApp Farmer',
+      },
+      profile: {
+        id: 'farmer-profile-1',
+        userId: 'farmer-user-1',
+        preferredLocale: 'en',
+        onboardingStatus: 'NOT_STARTED',
+      },
+      convo: {
+        id: 'convo-1',
+        phoneNumber: '+91 82606 89877',
+        farmerName: 'WhatsApp Farmer',
+        preferredLocale: 'en',
+      },
+      draft: {
+        id: 'draft-1',
+        farmerUserId: 'farmer-user-1',
+        phoneNumber: '+91 82606 89877',
+        farmerName: 'WhatsApp Farmer',
+        location: 'Karnataka',
+        preferredLocale: 'en',
+        step: 'ASK_CROP',
+      },
+      verificationCases: [] as Record<string, unknown>[],
+      verificationDocs: [] as Record<string, unknown>[],
+      verificationAudits: [] as Record<string, unknown>[],
+    };
+
+    const mockPrisma: Record<string, unknown> = {
+      $transaction: jest.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn(mockPrisma)),
+      role: {
+        upsert: jest.fn().mockResolvedValue({ id: 'role-farmer', code: 'FARMER' }),
+      },
+      user: {
+        findUnique: jest.fn(async () => state.user),
+        create: jest.fn(async () => state.user),
+        update: jest.fn(async ({ data }: { data: { displayName?: string } }) => {
+          if (data.displayName) state.user.displayName = data.displayName;
+          return state.user;
+        }),
+      },
+      farmerProfile: {
+        upsert: jest.fn(async () => state.profile),
+        update: jest.fn(
+          async ({
+            data,
+          }: {
+            data: { onboardingStatus?: string; preferredLocale?: string };
+          }) => {
+            Object.assign(state.profile, data);
+            return state.profile;
+          },
+        ),
+      },
+      whatsAppConversation: {
+        upsert: jest.fn(async () => state.convo),
+        update: jest.fn(async ({ data }: { data: Record<string, unknown> }) => {
+          Object.assign(state.convo, data);
+          return state.convo;
+        }),
+        updateMany: jest.fn(async ({ data }: { data: Record<string, unknown> }) => {
+          Object.assign(state.convo, data);
+          return { count: 1 };
+        }),
+      },
+      whatsAppMessage: {
+        findUnique: jest.fn().mockResolvedValue(null),
+        create: jest.fn().mockResolvedValue({ id: 'msg-in-1' }),
+      },
+      marketListingDraft: {
+        upsert: jest.fn(async () => state.draft),
+        update: jest.fn(async ({ data }: { data: Record<string, unknown> }) => {
+          Object.assign(state.draft, data);
+          return state.draft;
+        }),
+      },
+      verificationCase: {
+        findFirst: jest.fn().mockResolvedValue(null),
+        create: jest.fn(async ({ data }: { data: Record<string, unknown> }) => {
+          const created = { id: 'case-farmer-123456', ...data };
+          state.verificationCases.push(created);
+          return created;
+        }),
+        update: jest.fn(async ({ data }: { data: Record<string, unknown> }) => ({
+          id: 'case-farmer-123456',
+          ...data,
+        })),
+      },
+      verificationDocument: {
+        create: jest.fn(async ({ data }: { data: Record<string, unknown> }) => {
+          state.verificationDocs.push(data);
+          return { id: 'doc-1', ...data };
+        }),
+      },
+      verificationAuditEvent: {
+        create: jest.fn(async ({ data }: { data: Record<string, unknown> }) => {
+          state.verificationAudits.push(data);
+          return { id: 'audit-1', ...data };
+        }),
+      },
+    };
+
+    const sendAndRecord = jest.fn().mockResolvedValue({ ok: true });
+    const bot = new WhatsAppBotService(
+      mockPrisma as never,
+      {} as never,
+      { sendAndRecord, markInboundReceived: jest.fn() } as never,
+      {} as never,
+    );
+
+    // 1. Initial greeting -> triggers Step 1/3 asking for Full Name
+    await bot.processInboundMessages([
+      {
+        messageId: 'wamid.onboard.1',
+        from: '918260689877',
+        profileName: 'Ramesh',
+        kind: 'text',
+        text: 'Hi',
+      },
+    ]);
+    expect(state.profile.onboardingStatus).toBe('PROFILE_IN_PROGRESS');
+    expect(state.draft.step).toBe('ONBOARD_NAME');
+    expect(sendAndRecord).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        text: expect.stringContaining('Step 1/3'),
+      }),
+    );
+
+    // 2. Sending "Hi" during ONBOARD_NAME is not accepted as a name -> re-prompts Step 1/3
+    await bot.processInboundMessages([
+      {
+        messageId: 'wamid.onboard.2',
+        from: '918260689877',
+        profileName: 'Ramesh',
+        kind: 'text',
+        text: 'Hi',
+      },
+    ]);
+    expect(state.draft.step).toBe('ONBOARD_NAME');
+
+    // 3. Farmer sends full name -> advances to Step 2/3 Location
+    await bot.processInboundMessages([
+      {
+        messageId: 'wamid.onboard.3',
+        from: '918260689877',
+        profileName: 'Ramesh',
+        kind: 'text',
+        text: 'Ramesh Gowda',
+      },
+    ]);
+    expect(state.user.displayName).toBe('Ramesh Gowda');
+    expect(state.draft.step).toBe('ONBOARD_LOCATION');
+    expect(sendAndRecord).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        text: expect.stringContaining('Step 2/3'),
+      }),
+    );
+
+    // 4. Farmer sends location -> advances to Step 3/3 Crops & Farm Size
+    await bot.processInboundMessages([
+      {
+        messageId: 'wamid.onboard.4',
+        from: '918260689877',
+        kind: 'text',
+        text: 'Haveri, Karnataka',
+      },
+    ]);
+    expect(state.draft.location).toBe('Haveri, Karnataka');
+    expect(state.draft.step).toBe('ONBOARD_CROPS');
+    expect(sendAndRecord).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        text: expect.stringContaining('Step 3/3'),
+      }),
+    );
+
+    // 5. Farmer submits primary crops -> queues VerificationCase + notifies with ticket ID
+    await bot.processInboundMessages([
+      {
+        messageId: 'wamid.onboard.5',
+        from: '918260689877',
+        kind: 'text',
+        text: 'Byadgi Chilli (4 acres)',
+      },
+    ]);
+
+    expect(state.profile.onboardingStatus).toBe('COMPLETE');
+    expect(state.draft.step).toBe('ASK_CROP');
+    expect(state.verificationCases).toHaveLength(1);
+    expect(state.verificationCases[0]).toMatchObject({
+      type: VerificationType.IDENTITY,
+      subjectType: VerificationSubjectType.FARMER,
+      status: VerificationStatus.PENDING,
+      submissionStatus: VerificationSubmissionStatus.PENDING,
+      subjectUserId: 'farmer-user-1',
+      applicantName: 'Ramesh Gowda (+918260689877)',
+      location: 'Haveri, Karnataka',
+    });
+    expect(state.verificationDocs[0]).toMatchObject({
+      documentType: VerificationDocumentType.FARM_LAND_RECORD,
+      documentNumber: '+918260689877',
+      fileName: 'WhatsApp Farm & Crops: Byadgi Chilli (4 acres)',
+    });
+    expect(state.verificationAudits[0]).toMatchObject({
+      action: VerificationAuditAction.SUBMITTED,
+    });
+    expect(sendAndRecord).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        text: expect.stringContaining('CASE-FAR'),
+      }),
+    );
+  });
+
+  it('notifies the farmer on WhatsApp when a Human Inspector decides a FARMER verification case', async () => {
+    const mockPrisma = {
+      user: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'farmer-user-1',
+          phoneNumber: '+91 82606 89877',
+          displayName: 'Ramesh Gowda',
+        }),
+      },
+      whatsAppConversation: {
+        findUnique: jest.fn().mockResolvedValue({ preferredLocale: 'hi' }),
+      },
+      marketListingDraft: {
+        findUnique: jest.fn().mockResolvedValue({ preferredLocale: 'hi' }),
+      },
+    };
+    const mockDemoService = {
+      decideVerificationCase: jest.fn().mockResolvedValue({
+        id: 'case-farmer-123456',
+        subjectType: VerificationSubjectType.FARMER,
+        subjectUserId: 'farmer-user-1',
+        submissionStatus: VerificationSubmissionStatus.APPROVED,
+        officerNotes: 'Verified farmer documents over phone',
+      }),
+    };
+    const sendAndRecord = jest.fn().mockResolvedValue({ ok: true });
+
+    const marketplace = new MarketplaceService(
+      mockPrisma as never,
+      {} as never,
+      { sendAndRecord } as never,
+      mockDemoService as never,
+    );
+
+    const updated = await marketplace.decideKycCaseAsInspector({
+      caseId: 'case-farmer-123456',
+      decision: 'APPROVED',
+      officerNotes: 'Verified farmer documents over phone',
+      inspectorUserId: 'inspector-1',
+    });
+
+    expect(updated.submissionStatus).toBe(VerificationSubmissionStatus.APPROVED);
+    expect(mockDemoService.decideVerificationCase).toHaveBeenCalledWith(
+      'case-farmer-123456',
+      {
+        decision: 'APPROVED',
+        officerNotes: 'Verified farmer documents over phone',
+        notes: undefined,
+      },
+      'inspector-1',
+    );
+    expect(sendAndRecord).toHaveBeenCalledWith(
+      expect.objectContaining({
+        toPhone: '+91 82606 89877',
+        farmerName: 'Ramesh Gowda',
+        locale: 'hi',
+        text: expect.stringContaining('Verified'),
+      }),
+    );
   });
 });

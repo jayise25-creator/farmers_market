@@ -28,6 +28,7 @@ import {
 import { MetaWhatsAppClient } from '../whatsapp/meta-whatsapp.client';
 import { toStoredPhone, toWhatsAppDigits } from '../whatsapp/whatsapp-format';
 import {
+  buildFarmerVerificationDecisionWhatsAppReply,
   buildInspectorApprovedWhatsAppReply,
   buildInspectorRejectedWhatsAppReply,
   buildNewAnonymousBidWhatsAppReply,
@@ -957,6 +958,49 @@ export class MarketplaceService {
     });
 
     return this.formatFarmerListing(approved);
+  }
+
+  async decideKycCaseAsInspector(params: {
+    caseId: string;
+    decision: 'APPROVED' | 'MORE_INFO_REQUESTED' | 'REJECTED';
+    officerNotes?: string;
+    notes?: string;
+    inspectorUserId: string;
+  }) {
+    const updated = await this.demoService.decideVerificationCase(
+      params.caseId,
+      {
+        decision: params.decision,
+        officerNotes: params.officerNotes,
+        notes: params.notes,
+      },
+      params.inspectorUserId,
+    );
+
+    if (updated.subjectType === 'FARMER' && updated.subjectUserId) {
+      const farmer = await this.prisma.user.findUnique({
+        where: { id: updated.subjectUserId },
+      });
+
+      if (farmer?.phoneNumber) {
+        const farmerLocale = await this.resolveFarmerLocale(farmer.phoneNumber);
+        const msg = buildFarmerVerificationDecisionWhatsAppReply(farmerLocale, {
+          farmerName: farmer.displayName ?? 'Farmer',
+          decision: params.decision,
+          notes: params.officerNotes ?? params.notes ?? updated.officerNotes,
+        });
+
+        await this.whatsappClient.sendAndRecord({
+          toPhone: farmer.phoneNumber,
+          farmerName: farmer.displayName ?? 'Farmer',
+          locale: farmerLocale,
+          text: msg.text,
+          buttons: msg.buttons,
+        });
+      }
+    }
+
+    return updated;
   }
 
   private assertFarmerOwnsListing(

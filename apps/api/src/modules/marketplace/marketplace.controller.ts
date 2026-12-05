@@ -32,7 +32,6 @@ import {
 import { PrismaService } from '../../database/prisma.service';
 import { AuthGuard } from '../auth/auth.guard';
 import { AuthRequest } from '../auth/auth.types';
-import { DemoService } from '../demo/demo.service';
 import { DemoVerificationDecisionDto } from '../demo/demo.dto';
 import { MarketplaceService } from './marketplace.service';
 
@@ -85,7 +84,6 @@ export class MarketplaceController {
   constructor(
     private readonly marketplace: MarketplaceService,
     private readonly prisma: PrismaService,
-    private readonly demoService: DemoService,
   ) {}
 
   // ================= FARMER ENDPOINTS =================
@@ -233,10 +231,12 @@ export class MarketplaceController {
     @Param('id', new ParseUUIDPipe()) id: string,
     @Body() body: DemoVerificationDecisionDto,
   ) {
-    return this.demoService.decideVerificationCase(
-      id,
-      body,
-      req.auth!.userId,
-    );
+    return this.marketplace.decideKycCaseAsInspector({
+      caseId: id,
+      decision: body.decision,
+      officerNotes: body.officerNotes,
+      notes: body.notes,
+      inspectorUserId: req.auth!.userId,
+    });
   }
 }

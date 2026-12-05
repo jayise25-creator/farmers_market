@@ -297,7 +297,7 @@ export default function InspectorAndCoordinatorPage() {
             onClick={() => setActiveTab('KYC_QUEUE')}
           >
             <FileCheck2 className="mr-1.5 h-4 w-4" />
-            2. Buyer &amp; Farmer KYC Queue ({data?.kycSummary.pendingReview ?? 0} Pending)
+            2. Farmer &amp; Buyer Verification Queue ({data?.kycSummary.pendingReview ?? 0} Pending)
           </Button>
           <Button
             type="button"
@@ -560,9 +560,14 @@ export default function InspectorAndCoordinatorPage() {
                 <CardHeader className="pb-2">
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div>
-                      <CardTitle className="flex items-center gap-2 text-base">
+                      <CardTitle className="flex flex-wrap items-center gap-2 text-base">
                         <UserCheck className="h-4 w-4 text-[var(--primary)]" />
-                        {kyc.applicantName ?? 'Buyer / Farmer Applicant'}
+                        <span>{kyc.applicantName ?? 'Buyer / Farmer Applicant'}</span>
+                        {kyc.subjectType === 'FARMER' ? (
+                          <Badge variant="secondary" className="text-[10px]">
+                            WhatsApp Farmer Verification
+                          </Badge>
+                        ) : null}
                       </CardTitle>
                       <CardDescription className="text-xs">
                         {kyc.subjectType ?? kyc.type} • {kyc.location ?? 'India'}
@@ -623,7 +628,9 @@ export default function InspectorAndCoordinatorPage() {
                       disabled={busyId !== null}
                       onClick={() => void handleKycDecision(kyc.id, 'APPROVED')}
                     >
-                      Approve KYC
+                      {kyc.subjectType === 'FARMER'
+                        ? 'Approve & Notify Farmer on WhatsApp'
+                        : 'Approve KYC'}
                     </Button>
                     <Button
                       size="sm"
