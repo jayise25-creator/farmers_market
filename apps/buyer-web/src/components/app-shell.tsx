@@ -51,6 +51,7 @@ function BuyerQuickSwitcher({
   onGuestMode: () => void;
 }) {
   const pathname = usePathname();
+  const router = useRouter();
   const isDemoEnabled = process.env.NEXT_PUBLIC_DEMO_MODE !== 'false';
   const [activePersona, setActivePersona] = React.useState<DemoPersonaKey | null>(null);
   const [busyPersona, setBusyPersona] = React.useState<string | null>(null);
@@ -81,7 +82,11 @@ function BuyerQuickSwitcher({
         // Ignore storage failures
       }
       setActivePersona(persona);
-      window.location.assign(pathname || '/');
+      if (pathname === '/login') {
+        router.push('/');
+        return;
+      }
+      window.location.reload();
     } catch (err) {
       setError(
         err instanceof ApiClientError ? err.message : 'Unable to switch buyer account.',

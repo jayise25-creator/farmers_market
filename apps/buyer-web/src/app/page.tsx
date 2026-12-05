@@ -119,6 +119,13 @@ export default function BuyerMarketplacePage() {
 
   React.useEffect(() => {
     void loadData(false);
+    const onPersonaChanged = () => {
+      void loadData(false);
+    };
+    window.addEventListener('fm-demo-persona-changed', onPersonaChanged);
+    return () => {
+      window.removeEventListener('fm-demo-persona-changed', onPersonaChanged);
+    };
   }, [loadData]);
 
   const isSignedIn = Boolean(activity);
