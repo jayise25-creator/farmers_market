@@ -18,7 +18,12 @@ import { AuthGuard } from '../auth/auth.guard';
 import { testGeminiConnection } from '../demo/gemini-crop-verifier';
 import { MetaWhatsAppClient } from './meta-whatsapp.client';
 import { WhatsAppBotService } from './whatsapp-bot.service';
-import { parseInboundWebhook, toStoredPhone, toWhatsAppDigits } from './whatsapp-format';
+import {
+  parseInboundWebhook,
+  parseWebhookStatuses,
+  toStoredPhone,
+  toWhatsAppDigits,
+} from './whatsapp-format';
 
 interface WebhookHttpRequest {
   body?: unknown;
@@ -143,8 +148,12 @@ export class WhatsAppController {
     }
 
     const parsedMessages = parseInboundWebhook(req.body);
+    const parsedStatuses = parseWebhookStatuses(req.body);
+    if (parsedStatuses.length > 0) {
+      await this.metaClient.recordStatusEvents(parsedStatuses);
+    }
     const summary = await this.bot.processInboundMessages(parsedMessages);
-    return { received: true, ...summary };
+    return { received: true, statusesUpdated: parsedStatuses.length, ...summary };
   }
 
   /**
@@ -152,7 +161,7 @@ export class WhatsAppController {
    */
   @Get('whatsapp/status')
   getWhatsAppStatus() {
-    return this.metaClient.getStatus();
+    return this.metaClient.getStatusAsync();
   }
 
   /**
@@ -185,6 +194,11 @@ export class WhatsAppController {
   @HttpCode(HttpStatus.OK)
   async sendTestWelcome(@Body() body: SendTestWhatsAppDto) {
     const storedPhone = toStoredPhone(toWhatsAppDigits(body.toPhoneNumber));
+    const templateDelivery = await this.metaClient.sendTemplateMessage(
+      storedPhone,
+      (process.env.WHATSAPP_HELLO_TEMPLATE_NAME ?? '').trim() || 'hello_world',
+      (process.env.WHATSAPP_HELLO_TEMPLATE_LANG ?? '').trim() || 'en_US',
+    );
     const delivery = await this.bot.sendWelcomeMenu(
       storedPhone,
       body.farmerName?.trim() || 'Farmer',
@@ -192,8 +206,9 @@ export class WhatsAppController {
     );
     return {
       ...delivery,
+      templateDelivery,
       toPhone: storedPhone,
-      status: this.metaClient.getStatus(),
+      status: await this.metaClient.getStatusAsync(),
     };
   }
 

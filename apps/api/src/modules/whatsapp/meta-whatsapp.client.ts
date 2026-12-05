@@ -6,6 +6,7 @@ import { PrismaService } from '../../database/prisma.service';
 import {
   buildOutboundPayloads,
   type EngineButton,
+  type ParsedWebhookStatus,
   toStoredPhone,
   toWhatsAppDigits,
 } from './whatsapp-format';
@@ -31,6 +32,7 @@ export class MetaWhatsAppClient {
   private lastInboundAt: string | null = null;
   private lastOutboundAt: string | null = null;
   private lastError: string | null = null;
+  private cachedDisplayPhoneNumber: string | null = null;
 
   constructor(private readonly prisma: PrismaService) {}
 
@@ -79,7 +81,9 @@ export class MetaWhatsAppClient {
       ),
       hasAppSecret: this.appSecret.length > 0,
       displayPhoneNumber:
-        (process.env.WHATSAPP_DISPLAY_NUMBER ?? '').trim() || null,
+        (process.env.WHATSAPP_DISPLAY_NUMBER ?? '').trim() ||
+        this.cachedDisplayPhoneNumber ||
+        null,
       graphVersion: this.graphVersion,
       geminiConfigured: Boolean(
         (
@@ -94,6 +98,100 @@ export class MetaWhatsAppClient {
       lastOutboundAt: this.lastOutboundAt,
       lastError: this.lastError,
     };
+  }
+
+  async getStatusAsync(): Promise<MetaWhatsAppStatus> {
+    if (
+      this.isCloudApiConfigured() &&
+      !(process.env.WHATSAPP_DISPLAY_NUMBER ?? '').trim() &&
+      !this.cachedDisplayPhoneNumber
+    ) {
+      try {
+        const res = await fetch(
+          `https://graph.facebook.com/${this.graphVersion}/${encodeURIComponent(this.phoneNumberId)}?fields=display_phone_number,verified_name`,
+          { headers: { Authorization: `Bearer ${this.accessToken}` } },
+        );
+        if (res.ok) {
+          const json = (await res.json().catch(() => ({}))) as {
+            display_phone_number?: string;
+          };
+          if (json.display_phone_number?.trim()) {
+            this.cachedDisplayPhoneNumber = json.display_phone_number.trim();
+          }
+        }
+      } catch {
+        // Non-blocking lookup
+      }
+    }
+    return this.getStatus();
+  }
+
+  async recordStatusEvents(statuses: ParsedWebhookStatus[]): Promise<void> {
+    for (const st of statuses) {
+      const normalized = st.status.toUpperCase();
+      if (normalized === 'FAILED') {
+        this.lastError =
+          st.errorMessage || `WhatsApp async delivery failed (${st.providerMessageId})`;
+        this.logger.warn(`Meta WhatsApp async delivery failure: ${this.lastError}`);
+      } else if (normalized === 'DELIVERED' || normalized === 'READ') {
+        this.lastError = null;
+      }
+      try {
+        await this.prisma.whatsAppMessage.updateMany({
+          where: { providerMessageId: st.providerMessageId },
+          data: { deliveryStatus: normalized },
+        });
+      } catch {
+        // Ignore if message came from external template/Meta test UI
+      }
+    }
+  }
+
+  async sendTemplateMessage(
+    toPhone: string,
+    templateName = 'hello_world',
+    languageCode = 'en_US',
+  ): Promise<{ delivered: boolean; providerMessageId?: string; error?: string }> {
+    if (!this.isCloudApiConfigured()) {
+      return { delivered: false, error: 'Meta Cloud API not configured.' };
+    }
+    const digits = toWhatsAppDigits(toPhone);
+    try {
+      const res = await fetch(
+        `https://graph.facebook.com/${this.graphVersion}/${this.phoneNumberId}/messages`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${this.accessToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            messaging_product: 'whatsapp',
+            to: digits,
+            type: 'template',
+            template: {
+              name: templateName,
+              language: { code: languageCode },
+            },
+          }),
+        },
+      );
+      if (!res.ok) {
+        const errText = await res.text().catch(() => '');
+        const msg = `Template ${templateName} HTTP ${res.status}: ${errText.slice(0, 200)}`;
+        this.lastError = msg;
+        return { delivered: false, error: msg };
+      }
+      const json = (await res.json().catch(() => ({}))) as {
+        messages?: Array<{ id?: string }>;
+      };
+      this.lastOutboundAt = new Date().toISOString();
+      return { delivered: true, providerMessageId: json.messages?.[0]?.id };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Network error';
+      this.lastError = msg;
+      return { delivered: false, error: msg };
+    }
   }
 
   /**

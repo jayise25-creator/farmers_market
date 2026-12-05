@@ -201,9 +201,55 @@ interface MetaWebhookBody {
       value?: {
         contacts?: Array<{ wa_id?: string; profile?: { name?: string } }>;
         messages?: Array<Record<string, unknown>>;
+        statuses?: Array<{
+          id?: string;
+          recipient_id?: string;
+          status?: string;
+          errors?: Array<{
+            code?: number;
+            title?: string;
+            message?: string;
+            error_data?: { details?: string };
+          }>;
+        }>;
       };
     }>;
   }>;
+}
+
+export interface ParsedWebhookStatus {
+  providerMessageId: string;
+  recipientId?: string;
+  status: string;
+  errorCode?: number;
+  errorMessage?: string;
+}
+
+/** Extract async delivery statuses & Meta error codes (e.g. #131047 24h window closed). */
+export function parseWebhookStatuses(body: unknown): ParsedWebhookStatus[] {
+  const parsed = body as MetaWebhookBody;
+  if (!parsed || parsed.object !== 'whatsapp_business_account') return [];
+
+  const statuses: ParsedWebhookStatus[] = [];
+  for (const entry of parsed.entry ?? []) {
+    for (const change of entry.changes ?? []) {
+      for (const st of change.value?.statuses ?? []) {
+        if (!st?.id || !st?.status) continue;
+        const firstErr = st.errors?.[0];
+        const details = firstErr?.error_data?.details ?? firstErr?.message ?? firstErr?.title;
+        statuses.push({
+          providerMessageId: st.id,
+          recipientId: st.recipient_id,
+          status: st.status,
+          errorCode: firstErr?.code,
+          errorMessage: details
+            ? `${firstErr?.code ? `#${firstErr.code}: ` : ''}${details}`
+            : undefined,
+        });
+      }
+    }
+  }
+  return statuses;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {

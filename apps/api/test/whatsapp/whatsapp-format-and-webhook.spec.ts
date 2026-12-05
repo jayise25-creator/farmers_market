@@ -5,6 +5,7 @@ import { WhatsAppController } from '../../src/modules/whatsapp/whatsapp.controll
 import {
   buildOutboundPayloads,
   parseInboundWebhook,
+  parseWebhookStatuses,
 } from '../../src/modules/whatsapp/whatsapp-format';
 
 describe('Meta WhatsApp Cloud API formatting, HMAC signature, and webhook verification', () => {
@@ -192,5 +193,59 @@ describe('Meta WhatsApp Cloud API formatting, HMAC signature, and webhook verifi
     expect(mockPrisma.whatsAppMessage.findUnique).toHaveBeenCalledWith({
       where: { providerMessageId: 'wamid.duplicate.1' },
     });
+  });
+
+  it('parses Meta async delivery failures (#131047 24h window closed) and updates WhatsAppMessage status', async () => {
+    const statuses = parseWebhookStatuses({
+      object: 'whatsapp_business_account',
+      entry: [
+        {
+          changes: [
+            {
+              value: {
+                statuses: [
+                  {
+                    id: 'wamid.failed.1',
+                    recipient_id: '918260689877',
+                    status: 'failed',
+                    errors: [
+                      {
+                        code: 131047,
+                        title: 'Re-engagement message',
+                        error_data: {
+                          details: 'More than 24 hours have passed since the customer last replied.',
+                        },
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    });
+
+    expect(statuses).toHaveLength(1);
+    expect(statuses[0]).toMatchObject({
+      providerMessageId: 'wamid.failed.1',
+      status: 'failed',
+      errorCode: 131047,
+    });
+    expect(statuses[0]?.errorMessage).toContain('#131047');
+
+    const mockPrisma = {
+      whatsAppMessage: {
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+    };
+    const client = new MetaWhatsAppClient(mockPrisma as never);
+    await client.recordStatusEvents(statuses);
+
+    expect(mockPrisma.whatsAppMessage.updateMany).toHaveBeenCalledWith({
+      where: { providerMessageId: 'wamid.failed.1' },
+      data: { deliveryStatus: 'FAILED' },
+    });
+    expect(client.getStatus().lastError).toContain('#131047');
   });
 });
