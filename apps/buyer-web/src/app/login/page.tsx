@@ -2,7 +2,15 @@
 
 import * as React from 'react';
 import { useRouter } from 'next/navigation';
-import { Building2, Mail, Smartphone } from 'lucide-react';
+import {
+  ArrowRight,
+  Building2,
+  CheckCircle2,
+  LogIn,
+  Mail,
+  Smartphone,
+  UserPlus,
+} from 'lucide-react';
 import { AppShell } from '@/components/app-shell';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
@@ -16,6 +24,7 @@ import {
 } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { getBuyerOnboarding } from '@/lib/api/buyer-onboarding';
 import { ApiClientError } from '@/lib/api/client';
 import {
   requestEmailOtp,
@@ -35,6 +44,7 @@ function normalizeE164Phone(raw: string): string {
 
 export default function BuyerLoginPage() {
   const router = useRouter();
+  const [accountMode, setAccountMode] = React.useState<'REGISTER' | 'LOGIN'>('REGISTER');
   const [authMethod, setAuthMethod] = React.useState<'EMAIL' | 'PHONE'>('EMAIL');
   const [displayName, setDisplayName] = React.useState('');
   const [email, setEmail] = React.useState('');
@@ -46,11 +56,38 @@ export default function BuyerLoginPage() {
   const [error, setError] = React.useState<string | null>(null);
   const [info, setInfo] = React.useState<string | null>(null);
 
+  React.useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const m = new URLSearchParams(window.location.search).get('mode');
+      if (m === 'login') setAccountMode('LOGIN');
+      else if (m === 'register') setAccountMode('REGISTER');
+    }
+  }, []);
+
+  async function routeAfterBuyerAuth() {
+    window.dispatchEvent(new Event('fm-demo-persona-changed'));
+    try {
+      const onboarding = await getBuyerOnboarding();
+      if (onboarding.buyerProfile.onboardingStatus !== 'SUBMITTED') {
+        router.push('/onboarding');
+        return;
+      }
+      if (onboarding.buyerProfile.eligibilityStatus !== 'ELIGIBLE') {
+        router.push('/onboarding/verification');
+        return;
+      }
+      router.push('/');
+    } catch {
+      router.push('/onboarding');
+    }
+  }
+
   async function handleQuickBuyerEnter(persona: DemoPersonaKey, destination: string) {
     setSubmitting(true);
     setError(null);
     try {
       await ensureDemoSession(persona, true);
+      window.dispatchEvent(new Event('fm-demo-persona-changed'));
       router.push(destination);
     } catch (err) {
       setError(
@@ -66,6 +103,8 @@ export default function BuyerLoginPage() {
     setInfo(null);
     setSubmitting(true);
 
+    const purpose = accountMode === 'REGISTER' ? 'REGISTRATION' : 'LOGIN';
+
     if (authMethod === 'EMAIL') {
       const normalizedEmail = email.trim().toLowerCase();
       if (!normalizedEmail || !normalizedEmail.includes('@')) {
@@ -75,7 +114,7 @@ export default function BuyerLoginPage() {
       }
 
       try {
-        const challenge = await requestEmailOtp(normalizedEmail, 'REGISTRATION');
+        const challenge = await requestEmailOtp(normalizedEmail, purpose);
         setChallengeId(challenge.challengeId);
         setCode('');
         setInfo(
@@ -97,7 +136,7 @@ export default function BuyerLoginPage() {
     setNormalizedPhone(formatted);
 
     try {
-      const challenge = await requestOtp(formatted, 'REGISTRATION');
+      const challenge = await requestOtp(formatted, purpose);
       setChallengeId(challenge.challengeId);
       setCode('');
       setInfo(
@@ -138,8 +177,8 @@ export default function BuyerLoginPage() {
           displayName: displayName.trim() || undefined,
         });
       }
-      setInfo('Signed in as Buyer! Redirecting to onboarding & marketplace...');
-      router.push('/onboarding');
+      setInfo('Signed in cleanly! Checking your onboarding and KYC status...');
+      await routeAfterBuyerAuth();
     } catch (err) {
       setError(
         err instanceof ApiClientError ? err.message : 'Invalid or expired OTP code.',
@@ -152,14 +191,56 @@ export default function BuyerLoginPage() {
   return (
     <AppShell>
       <div className="mx-auto max-w-2xl space-y-6">
-        <div className="space-y-1.5 text-center">
-          <Badge variant="verified">BUYER PORTAL ACCESS</Badge>
+        <div className="space-y-2 text-center">
+          <Badge variant="verified">BUYER ACCOUNT &amp; ONBOARDING ACCESS</Badge>
           <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">
-            Buyer Sign In &amp; Registration
+            {accountMode === 'REGISTER'
+              ? 'Create Your Verified Buyer Account'
+              : 'Sign In to Your Buyer Account'}
           </h1>
           <p className="text-sm text-[var(--muted-foreground)]">
-            Sign in or register as an Individual or Organisation Buyer to complete KYC and bid on verified lots.
+            {accountMode === 'REGISTER'
+              ? 'Step 1: Register with Email or Mobile OTP -> Step 2: Complete Onboarding -> Step 3: Verify KYC to Bid.'
+              : 'Welcome back! Sign in cleanly — we will automatically take you to onboarding, KYC tracking, or live bidding.'}
           </p>
+        </div>
+
+        {/* New User vs Existing Login Mode Tabs */}
+        <div className="grid grid-cols-2 gap-3 rounded-xl border border-[var(--border)] bg-[var(--card)] p-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              setAccountMode('REGISTER');
+              setChallengeId(null);
+              setError(null);
+              setInfo(null);
+            }}
+            className={`flex items-center justify-center gap-2 rounded-lg py-2.5 text-sm font-semibold transition ${
+              accountMode === 'REGISTER'
+                ? 'bg-[var(--primary)] text-[var(--primary-foreground)] shadow-xs'
+                : 'text-[var(--foreground)] hover:bg-[var(--muted)]'
+            }`}
+          >
+            <UserPlus className="h-4 w-4" />
+            New User Registration
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setAccountMode('LOGIN');
+              setChallengeId(null);
+              setError(null);
+              setInfo(null);
+            }}
+            className={`flex items-center justify-center gap-2 rounded-lg py-2.5 text-sm font-semibold transition ${
+              accountMode === 'LOGIN'
+                ? 'bg-[var(--primary)] text-[var(--primary-foreground)] shadow-xs'
+                : 'text-[var(--foreground)] hover:bg-[var(--muted)]'
+            }`}
+          >
+            <LogIn className="h-4 w-4" />
+            Existing User Login
+          </button>
         </div>
 
         <Card>
@@ -168,13 +249,13 @@ export default function BuyerLoginPage() {
               <div>
                 <CardTitle className="flex items-center gap-2 text-lg">
                   <Building2 className="h-5 w-5 text-[var(--primary)]" />
-                  Buyer OTP Authentication
+                  {accountMode === 'REGISTER' ? 'New Buyer Sign Up' : 'Buyer Sign In'}
                 </CardTitle>
                 <CardDescription className="text-xs">
-                  Verify using your Email or Indian mobile number.
+                  Verify using your Email address or Indian mobile number.
                 </CardDescription>
               </div>
-              <div className="inline-flex rounded-lg border border-[var(--border)] bg-zinc-50 p-1">
+              <div className="inline-flex rounded-lg border border-[var(--border)] bg-[var(--muted)]/50 p-1">
                 <button
                   type="button"
                   onClick={() => {
@@ -223,22 +304,25 @@ export default function BuyerLoginPage() {
 
             {info ? (
               <Alert variant="success">
-                <AlertTitle>OTP Sent</AlertTitle>
+                <AlertTitle>Status</AlertTitle>
                 <AlertDescription>{info}</AlertDescription>
               </Alert>
             ) : null}
 
             {!challengeId ? (
               <form onSubmit={handleRequestOtp} className="space-y-4">
-                <div className="space-y-1.5">
-                  <Label htmlFor="buyer-displayName">Full Name / Business Name (optional)</Label>
-                  <Input
-                    id="buyer-displayName"
-                    placeholder="e.g. Rajesh Traders"
-                    value={displayName}
-                    onChange={(e) => setDisplayName(e.target.value)}
-                  />
-                </div>
+                {accountMode === 'REGISTER' ? (
+                  <div className="space-y-1.5">
+                    <Label htmlFor="buyer-displayName">Full Name or Business Trade Name</Label>
+                    <Input
+                      id="buyer-displayName"
+                      placeholder="e.g. Rajesh Agro Traders"
+                      value={displayName}
+                      onChange={(e) => setDisplayName(e.target.value)}
+                      required
+                    />
+                  </div>
+                ) : null}
 
                 {authMethod === 'EMAIL' ? (
                   <div className="space-y-1.5">
@@ -269,7 +353,10 @@ export default function BuyerLoginPage() {
                 <Button type="submit" className="w-full" disabled={submitting}>
                   {submitting
                     ? 'Sending OTP...'
-                    : `Send ${authMethod === 'EMAIL' ? 'Email' : 'Mobile'} OTP`}
+                    : accountMode === 'REGISTER'
+                      ? `Continue as New Buyer (${authMethod === 'EMAIL' ? 'Email' : 'Mobile'} OTP)`
+                      : `Send Sign-In ${authMethod === 'EMAIL' ? 'Email' : 'Mobile'} OTP`}
+                  <ArrowRight className="ml-1.5 h-4 w-4" />
                 </Button>
               </form>
             ) : (
@@ -288,7 +375,7 @@ export default function BuyerLoginPage() {
                 </div>
                 <div className="flex flex-wrap gap-2">
                   <Button type="submit" className="flex-1" disabled={submitting}>
-                    {submitting ? 'Verifying...' : 'Verify & Enter Buyer Portal'}
+                    {submitting ? 'Verifying...' : 'Verify OTP & Continue'}
                   </Button>
                   <Button
                     type="button"
@@ -306,10 +393,22 @@ export default function BuyerLoginPage() {
               </form>
             )}
 
+            <div className="rounded-lg border border-[var(--border)] bg-[var(--secondary)]/45 p-3 text-xs text-[var(--muted-foreground)] space-y-1">
+              <p className="font-semibold text-[var(--foreground)]">What happens next?</p>
+              <p className="flex items-center gap-1.5">
+                <CheckCircle2 className="h-3.5 w-3.5 text-[var(--primary)]" />
+                If you haven&apos;t completed Buyer Onboarding yet, we open the quick 3-step onboarding form automatically.
+              </p>
+              <p className="flex items-center gap-1.5">
+                <CheckCircle2 className="h-3.5 w-3.5 text-[var(--primary)]" />
+                Once your KYC documents are verified, live bidding unlocks immediately across all harvest lots.
+              </p>
+            </div>
+
             {process.env.NEXT_PUBLIC_DEMO_MODE !== 'false' ? (
               <div className="border-t border-[var(--border)] pt-4 space-y-2">
                 <p className="text-xs font-medium text-[var(--muted-foreground)]">
-                  Quick Buyer Demo Access:
+                  Instant Demo Accounts (Test Verified vs Unverified Flow):
                 </p>
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                   <Button
@@ -319,7 +418,7 @@ export default function BuyerLoginPage() {
                     disabled={submitting}
                     onClick={() => void handleQuickBuyerEnter('BUYER_VERIFIED', '/')}
                   >
-                    Verified Buyer
+                    Verified Buyer (Can Bid)
                   </Button>
                   <Button
                     type="button"
@@ -328,7 +427,7 @@ export default function BuyerLoginPage() {
                     disabled={submitting}
                     onClick={() => void handleQuickBuyerEnter('BUYER_DRAFT', '/onboarding')}
                   >
-                    Buyer Onboarding Draft
+                    Draft Onboarding
                   </Button>
                   <Button
                     type="button"
@@ -339,7 +438,7 @@ export default function BuyerLoginPage() {
                       void handleQuickBuyerEnter('BUYER_PENDING_KYC', '/onboarding/verification')
                     }
                   >
-                    Buyer KYC Pending
+                    KYC Pending Approval
                   </Button>
                 </div>
               </div>

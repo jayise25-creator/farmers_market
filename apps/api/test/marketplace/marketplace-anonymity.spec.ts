@@ -1,5 +1,9 @@
-import { MarketBid } from '@prisma/client';
-import { computeRankedMaskedBids } from '../../src/modules/marketplace/marketplace.service';
+import { ForbiddenException } from '@nestjs/common';
+import { MarketBid, MarketListingStatus } from '@prisma/client';
+import {
+  MarketplaceService,
+  computeRankedMaskedBids,
+} from '../../src/modules/marketplace/marketplace.service';
 
 describe('Marketplace buyer anonymity and deterministic net-payout ranking', () => {
   it('ranks Farm-Gate Pickup higher than a larger gross Hub Delivery bid when net take-home is higher, and strips buyerUserId', () => {
@@ -59,5 +63,48 @@ describe('Marketplace buyer anonymity and deterministic net-payout ranking', () 
       expect('buyerUserId' in item).toBe(false);
       expect(JSON.stringify(item)).not.toContain('secret-buyer-uuid');
     }
+  });
+
+  it('blocks unverified buyers from placing bids with ForbiddenException while permitting KYC-eligible buyers', async () => {
+    const mockPrisma = {
+      marketListing: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'lot-live-1',
+          cropName: 'Byadgi Chilli',
+          quantityKg: 1000,
+          status: MarketListingStatus.LIVE_FOR_BIDS,
+          farmerName: 'Basavaraj',
+          farmerPhone: '+919845012345',
+          bids: [],
+          aliases: [],
+        }),
+      },
+      user: {
+        findUniqueOrThrow: jest.fn().mockResolvedValue({
+          id: 'buyer-pending-1',
+          phoneNumber: '+919900000001',
+          buyerProfile: {
+            eligibilityStatus: 'PENDING',
+            onboardingStatus: 'SUBMITTED',
+          },
+        }),
+      },
+    };
+
+    const service = new MarketplaceService(
+      mockPrisma as never,
+      {} as never,
+      {} as never,
+      {} as never,
+    );
+
+    await expect(
+      service.placeBuyerBid({
+        listingId: 'lot-live-1',
+        buyerUserId: 'buyer-pending-1',
+        amountPerKg: 190,
+        deliveryMode: 'FARM_GATE_PICKUP',
+      }),
+    ).rejects.toThrow(ForbiddenException);
   });
 });

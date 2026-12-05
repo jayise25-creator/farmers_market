@@ -676,7 +676,17 @@ export class MarketplaceService {
     });
 
     const isKycEligible = buyer.buyerProfile?.eligibilityStatus === 'ELIGIBLE';
-    const buyerRating = isKycEligible ? '4.9★ KYC-Verified' : '4.7★ Registered Buyer';
+    if (!isKycEligible) {
+      const onboardingSubmitted =
+        buyer.buyerProfile?.onboardingStatus === 'SUBMITTED';
+      throw new ForbiddenException(
+        onboardingSubmitted
+          ? 'Your Buyer KYC verification is pending Inspector approval. You can browse all live listings now, and bidding unlocks once your KYC is verified.'
+          : 'Complete Buyer Onboarding and KYC verification before placing bids on harvest lots.',
+      );
+    }
+
+    const buyerRating = '4.9★ KYC-Verified';
     const distanceKm = 40 + ((buyer.phoneNumber.charCodeAt(buyer.phoneNumber.length - 1) * 13) % 150);
 
     const transportCostPerKg = params.deliveryMode === 'FARM_GATE_PICKUP' ? 0 : 4;

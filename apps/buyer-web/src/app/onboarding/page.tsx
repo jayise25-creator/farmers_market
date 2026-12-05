@@ -32,7 +32,7 @@ import {
   updateBuyerProfile,
 } from '@/lib/api/buyer-onboarding';
 import { ApiClientError } from '@/lib/api/client';
-import { ensureDemoSession } from '@/lib/api/demo';
+import { getStoredTokens } from '@/lib/api/token-storage';
 import type { BuyerEligibilityStatus, BuyerOnboardingState, BuyerType } from '@/lib/api/types';
 import { useLocale } from '@/lib/i18n/locale-context';
 import { LOCALE_LABELS, normalizeLocale, SUPPORTED_LOCALES, type SupportedLocale } from '@/lib/i18n/locales';
@@ -148,10 +148,9 @@ export default function BuyerOnboardingWizardPage() {
     let active = true;
     (async () => {
       try {
-        const tokens = await ensureDemoSession('BUYER_DRAFT');
-        if (!active) return;
+        const tokens = getStoredTokens();
         if (!tokens) {
-          router.replace('/login');
+          router.replace('/login?mode=register');
           return;
         }
         try {
@@ -161,15 +160,7 @@ export default function BuyerOnboardingWizardPage() {
         } catch (err) {
           if (!active) return;
           if (err instanceof ApiClientError && err.status === 401) {
-            const recovered = await ensureDemoSession('BUYER_DRAFT', true);
-            if (!active) return;
-            if (recovered) {
-              const retried = await getBuyerOnboarding();
-              if (!active) return;
-              hydrateFromState(retried, true);
-              return;
-            }
-            router.replace('/login');
+            router.replace('/login?mode=register');
             return;
           }
           setError(err instanceof ApiClientError ? err.message : 'Unable to load buyer onboarding.');

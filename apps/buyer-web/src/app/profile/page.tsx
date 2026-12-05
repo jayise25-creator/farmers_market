@@ -23,7 +23,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { logout } from '@/lib/api/auth';
 import { getBuyerOnboarding, updateBuyerProfile } from '@/lib/api/buyer-onboarding';
 import { ApiClientError } from '@/lib/api/client';
-import { ensureDemoSession } from '@/lib/api/demo';
+import { getStoredTokens } from '@/lib/api/token-storage';
 import { BuyerVerificationPanel } from '@/components/verification/buyer-verification-panel';
 import { getMyVerificationCase } from '@/lib/api/verification';
 import type { BuyerEligibilityStatus, BuyerOnboardingState, VerificationCaseDetail } from '@/lib/api/types';
@@ -63,10 +63,10 @@ export default function BuyerProfilePage() {
     let active = true;
     (async () => {
       try {
-        const tokens = await ensureDemoSession('BUYER_PENDING_KYC');
+        const tokens = getStoredTokens();
         if (!active) return;
         if (!tokens) {
-          router.replace('/login');
+          router.replace('/login?mode=register');
           return;
         }
 
@@ -93,18 +93,7 @@ export default function BuyerProfilePage() {
         } catch (err) {
           if (!active) return;
           if (err instanceof ApiClientError && err.status === 401) {
-            const recovered = await ensureDemoSession('BUYER_PENDING_KYC', true);
-            if (!active) return;
-            if (recovered) {
-              const [data, myCase] = await Promise.all([
-                getBuyerOnboarding(),
-                getMyVerificationCase().catch(() => null),
-              ]);
-              if (!active) return;
-              hydrateProfile(data, myCase);
-              return;
-            }
-            router.replace('/login');
+            router.replace('/login?mode=register');
             return;
           }
           setError(err instanceof ApiClientError ? err.message : 'Unable to load buyer profile.');

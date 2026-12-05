@@ -13,7 +13,7 @@ import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { logout } from '@/lib/api/auth';
 import { ApiClientError } from '@/lib/api/client';
-import { ensureDemoSession } from '@/lib/api/demo';
+import { getStoredTokens } from '@/lib/api/token-storage';
 import type { VerificationCaseDetail } from '@/lib/api/types';
 import { getMyVerificationCase } from '@/lib/api/verification';
 import { useLocale } from '@/lib/i18n/locale-context';
@@ -33,9 +33,9 @@ export default function BuyerVerificationPage() {
       if (isRefresh) setRefreshing(true);
       setError(null);
       try {
-        const tokens = await ensureDemoSession('BUYER_PENDING_KYC');
+        const tokens = getStoredTokens();
         if (!tokens) {
-          router.replace('/login');
+          router.replace('/login?mode=register');
           return;
         }
         try {
@@ -43,13 +43,7 @@ export default function BuyerVerificationPage() {
           setVerificationCase(data);
         } catch (err) {
           if (err instanceof ApiClientError && err.status === 401) {
-            const recovered = await ensureDemoSession('BUYER_PENDING_KYC', true);
-            if (recovered) {
-              const retried = await getMyVerificationCase();
-              setVerificationCase(retried);
-              return;
-            }
-            router.replace('/login');
+            router.replace('/login?mode=register');
             return;
           }
           setError(
