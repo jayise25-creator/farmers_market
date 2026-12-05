@@ -847,6 +847,303 @@ export function buildFarmerVerificationDecisionWhatsAppReply(
         : locale === 'kn'
           ? `❌ *ರೈತ ಪರಿಶೀಲನೆ ಮಾಹಿತಿ:* ನಿಮ್ಮ ಅರ್ಜಿಯನ್ನು ಈ ಬಾರಿ ಅನುಮೋದಿಸಲಾಗಲಿಲ್ಲ.${noteLine}`
           : `❌ *Farmer Verification Update:* Your verification request could not be approved at this time.${noteLine}`,
-    buttons: [],
+    buttons: [getCustomerSupportButton(locale)],
+  };
+}
+
+export function getCustomerSupportButton(locale: DemoWhatsAppLocale): EngineButton {
+  return {
+    label:
+      locale === 'hi'
+        ? '☎️ ग्राहक सहायता'
+        : locale === 'kn'
+          ? '☎️ ಗ್ರಾಹಕ ಸಹಾಯ'
+          : '☎️ Customer Support',
+    action: 'SUPPORT_MENU',
+  };
+}
+
+export function withCustomerSupportButton(
+  buttons: EngineButton[] = [],
+  locale: DemoWhatsAppLocale = 'en',
+): EngineButton[] {
+  if (buttons.some((b) => b.action.startsWith('SUPPORT_'))) {
+    return buttons;
+  }
+  return [...buttons, getCustomerSupportButton(locale)];
+}
+
+export function formatStepLabelForSupport(
+  step: string,
+  locale: DemoWhatsAppLocale,
+): string {
+  const cleanStep = step.startsWith('SUPPORT:')
+    ? step.slice('SUPPORT:'.length)
+    : step;
+  const map: Record<string, { en: string; hi: string; kn: string }> = {
+    ONBOARD_NAME: {
+      en: 'Verification Step 1/3 (Full Name)',
+      hi: 'सत्यापन चरण 1/3 (पूरा नाम)',
+      kn: 'ಪರಿಶೀಲನೆ ಹಂತ 1/3 (ಪೂರ್ಣ ಹೆಸರು)',
+    },
+    ONBOARD_LOCATION: {
+      en: 'Verification Step 2/3 (Farm Location)',
+      hi: 'सत्यापन चरण 2/3 (गाँव व स्थान)',
+      kn: 'ಪರಿಶೀಲನೆ ಹಂತ 2/3 (ಗ್ರಾಮ ಮತ್ತು ಸ್ಥಳ)',
+    },
+    ONBOARD_LOCATION_FOLLOWUP: {
+      en: 'Verification Step 2/3 (Exact Village / Taluk)',
+      hi: 'सत्यापन चरण 2/3 (सटीक गाँव / तालुका)',
+      kn: 'ಪರಿಶೀಲನೆ ಹಂತ 2/3 (ನಿಖರ ಗ್ರಾಮ / ತಾಲ್ಲೂಕು)',
+    },
+    ONBOARD_CROPS: {
+      en: 'Verification Step 3/3 (Crops & Farm Size)',
+      hi: 'सत्यापन चरण 3/3 (फसलें व खेत)',
+      kn: 'ಪರಿಶೀಲನೆ ಹಂತ 3/3 (ಬೆಳೆ ಮತ್ತು ಜಮೀನು)',
+    },
+    ONBOARD_CROPS_FOLLOWUP: {
+      en: 'Verification Step 3/3 (Crop Variety / Acres)',
+      hi: 'सत्यापन चरण 3/3 (किस्म / एकड़ विवरण)',
+      kn: 'ಪರಿಶೀಲನೆ ಹಂತ 3/3 (ತಳಿ / ಎಕರೆ ವಿವರ)',
+    },
+    ASK_CROP: {
+      en: 'Crop Listing Step 1/5 (Crop Selection)',
+      hi: 'फसल सूची चरण 1/5 (फसल चुनें)',
+      kn: 'ಬೆಳೆ ಪಟ್ಟಿ ಹಂತ 1/5 (ಬೆಳೆ ಆಯ್ಕೆ)',
+    },
+    ASK_QTY: {
+      en: 'Crop Listing Step 2/5 (Harvest Quantity)',
+      hi: 'फसल सूची चरण 2/5 (मात्रा)',
+      kn: 'ಬೆಳೆ ಪಟ್ಟಿ ಹಂತ 2/5 (ಪ್ರಮಾಣ)',
+    },
+    ASK_PRICE: {
+      en: 'Crop Listing Step 3/5 (Minimum Price)',
+      hi: 'फसल सूची चरण 3/5 (न्यूनतम भाव)',
+      kn: 'ಬೆಳೆ ಪಟ್ಟಿ ಹಂತ 3/5 (ಕನಿಷ್ಠ ಬೆಲೆ)',
+    },
+    ASK_BID_DURATION: {
+      en: 'Crop Listing Step 4/5 (Bidding Window)',
+      hi: 'फसल सूची चरण 4/5 (नीलामी समय)',
+      kn: 'ಬೆಳೆ ಪಟ್ಟಿ ಹಂತ 4/5 (ಬಿಡ್ಡಿಂಗ್ ಸಮಯ)',
+    },
+    ASK_MEDIA: {
+      en: 'Crop Listing Step 5/5 (Crop Photo / Video)',
+      hi: 'फसल सूची चरण 5/5 (फोटो / वीडियो)',
+      kn: 'ಬೆಳೆ ಪಟ್ಟಿ ಹಂತ 5/5 (ಫೋಟೋ / ವಿಡಿಯೋ)',
+    },
+  };
+  const entry = map[cleanStep];
+  if (!entry) {
+    return locale === 'hi'
+      ? 'सामान्य मार्केटप्लेस सहायता'
+      : locale === 'kn'
+        ? 'ಸಾಮಾನ್ಯ ಮಾರುಕಟ್ಟೆ ಸಹಾಯ'
+        : 'Marketplace Navigation';
+  }
+  return entry[locale] ?? entry.en;
+}
+
+export function buildFarmerOnboardLocationFollowUpReply(
+  locale: DemoWhatsAppLocale,
+  params: {
+    savedLocation: string;
+    aiPrompt: string;
+  },
+): { text: string; buttons: EngineButton[] } {
+  const skipBtn: EngineButton = {
+    label:
+      locale === 'hi'
+        ? '⏭️ आगे बढ़ें'
+        : locale === 'kn'
+          ? '⏭️ ಮುಂದುವರಿಸಿ'
+          : '⏭️ Skip & Continue',
+    action: 'ONBOARD_SKIP_FOLLOWUP',
+  };
+
+  if (locale === 'hi') {
+    return {
+      text:
+        `📍 *वैकल्पिक विवरण — सटीक स्थान (मानव निरीक्षक जांच के लिए)*\n` +
+        `${params.aiPrompt}\n\n` +
+        `• *सहेजा गया स्थान:* ${params.savedLocation}\n` +
+        `_(आप *गाँव / तालुका / पिनकोड* लिख सकते हैं या तुरंत *आगे बढ़ें* दबा सकते हैं — कोई रोक नहीं है!)_`,
+      buttons: [skipBtn, getCustomerSupportButton(locale)],
+    };
+  }
+  if (locale === 'kn') {
+    return {
+      text:
+        `📍 *ಐಚ್ಛಿಕ ವಿವರ — ನಿಖರ ಸ್ಥಳ (ಮಾನವ ಅಧಿಕಾರಿ ಪರಿಶೀಲನೆಗೆ)*\n` +
+        `${params.aiPrompt}\n\n` +
+        `• *ಉಳಿಸಿದ ಸ್ಥಳ:* ${params.savedLocation}\n` +
+        `_(ನೀವು *ಗ್ರಾಮ / ತಾಲ್ಲೂಕು / ಪಿನ್‌ಕೋಡ್* ಟೈಪ್ ಮಾಡಬಹುದು ಅಥವಾ ತಕ್ಷಣ *ಮುಂದುವರಿಸಿ* ಒತ್ತಬಹುದು — ಯಾವುದೇ ತಡೆ ಇಲ್ಲ!)_`,
+      buttons: [skipBtn, getCustomerSupportButton(locale)],
+    };
+  }
+  return {
+    text:
+      `📍 *Optional Detail — Exact Farm Location*\n` +
+      `${params.aiPrompt}\n\n` +
+      `• *Already Saved:* ${params.savedLocation}\n` +
+      `_(Share your Village / Taluk / Pincode to help our Human Inspector, or tap *Skip & Continue* — there is zero barrier to join!)_`,
+    buttons: [skipBtn, getCustomerSupportButton(locale)],
+  };
+}
+
+export function buildFarmerOnboardCropsFollowUpReply(
+  locale: DemoWhatsAppLocale,
+  params: {
+    savedCrops: string;
+    aiPrompt: string;
+  },
+): { text: string; buttons: EngineButton[] } {
+  const skipBtn: EngineButton = {
+    label:
+      locale === 'hi'
+        ? '⏭️ अभी सबमिट करें'
+        : locale === 'kn'
+          ? '⏭️ ಈಗ ಸಲ್ಲಿಸಿ'
+          : '⏭️ Skip & Submit',
+    action: 'ONBOARD_SKIP_FOLLOWUP',
+  };
+
+  if (locale === 'hi') {
+    return {
+      text:
+        `🌱 *वैकल्पिक विवरण — फसल और खेत की जानकारी*\n` +
+        `${params.aiPrompt}\n\n` +
+        `• *सहेजी गई फसल:* ${params.savedCrops}\n` +
+        `_(किस्म, एकड़ या अनुमानित उपज जोड़ें, या तुरंत सत्यापन कतार में जुड़ने के लिए *अभी सबमिट करें* दबाएं!)_`,
+      buttons: [skipBtn, getCustomerSupportButton(locale)],
+    };
+  }
+  if (locale === 'kn') {
+    return {
+      text:
+        `🌱 *ಐಚ್ಛಿಕ ವಿವರ — ಬೆಳೆ ಮತ್ತು ಜಮೀನಿನ ಮಾಹಿತಿ*\n` +
+        `${params.aiPrompt}\n\n` +
+        `• *ಉಳಿಸಿದ ಬೆಳೆ:* ${params.savedCrops}\n` +
+        `_(ತಳಿ, ಎಕರೆ ಅಥವಾ ಪ್ರಮಾಣ ಸೇರಿಸಿ, ಅಥವಾ ತಕ್ಷಣ ಪರಿಶೀಲನೆಗೆ ಸಲ್ಲಿಸಲು *ಈಗ ಸಲ್ಲಿಸಿ* ಒತ್ತಿ!)_`,
+      buttons: [skipBtn, getCustomerSupportButton(locale)],
+    };
+  }
+  return {
+    text:
+      `🌱 *Optional Detail — Crop Variety & Farm Size*\n` +
+      `${params.aiPrompt}\n\n` +
+      `• *Already Saved:* ${params.savedCrops}\n` +
+      `_(Add approximate acres, harvest date, or variety — or tap *Skip & Submit* to enter the verification queue immediately!)_`,
+    buttons: [skipBtn, getCustomerSupportButton(locale)],
+  };
+}
+
+export function buildCustomerSupportMenuReply(
+  locale: DemoWhatsAppLocale,
+  params: {
+    stepLabel: string;
+    supportPhone: string;
+  },
+): { text: string; buttons: EngineButton[] } {
+  const dialNumber = params.supportPhone.replace(/[^\d+]/g, '');
+
+  if (locale === 'hi') {
+    return {
+      text:
+        `☎️ *कृषि साथी किसान सहायता सेवा (Customer Support)*\n\n` +
+        `हमारी टीम आपकी हर कदम पर मदद करने के लिए तैयार है।\n` +
+        `• *आप अभी इस चरण पर हैं:* ${params.stepLabel}\n` +
+        `• *एग्ज़ीक्यूटिव से सीधे कॉल करें:* ${dialNumber}\n` +
+        `_(ऊपर नंबर पर टैप करके तुरंत फ़ोन कॉल लगाएं, या नीचे लिखकर भेजें कि आपको किस बात में कठिनाई हो रही है — हमारे एग्ज़ीक्यूटिव तुरंत आपसे बात कर समस्या हल करेंगे।)_`,
+      buttons: [
+        { label: '📞 कॉल बैक मांगें', action: 'SUPPORT_REQUEST_CALL' },
+        { label: '↩️ वापस चरण पर जाएं', action: 'SUPPORT_RESUME' },
+        { label: '🌾 मुख्य मेनू', action: 'SUPPORT_MAIN_MENU' },
+      ],
+    };
+  }
+  if (locale === 'kn') {
+    return {
+      text:
+        `☎️ *ಕೃಷಿ ಸಾಥಿ ರೈತ ಗ್ರಾಹಕ ಸಹಾಯ ಸೇವೆ (Customer Support)*\n\n` +
+        `ನಿಮಗೆ ಯಾವುದೇ ಹಂತದಲ್ಲಿ ತೊಂದರೆಯಾದರೆ ನಮ್ಮ ಅಧಿಕಾರಿಗಳು ತಕ್ಷಣ ಸಹಾಯ ಮಾಡುತ್ತಾರೆ.\n` +
+        `• *ನೀವು ಈಗಿರುವ ಹಂತ:* ${params.stepLabel}\n` +
+        `• *ಕಾರ್ಯನಿರ್ವಾಹಕರಿಗೆ ನೇರ ಕರೆ ಮಾಡಿ:* ${dialNumber}\n` +
+        `_(ಕರೆ ಮಾಡಲು ಮೇಲಿನ ನಂಬರ್ ಒತ್ತಿ, ಅಥವಾ ನಿಮಗೆ ಎಲ್ಲಿ ತೊಂದರೆಯಾಗುತ್ತಿದೆ ಎಂದು ಇಲ್ಲಿ ಟೈಪ್ ಮಾಡಿ — ನಾವು ಕಾಲ್ ಬ್ಯಾಕ್ ಏರ್ಪಡಿಸುತ್ತೇವೆ.)_`,
+      buttons: [
+        { label: '📞 ಕಾಲ್ ಬ್ಯಾಕ್ ಕೋರಿ', action: 'SUPPORT_REQUEST_CALL' },
+        { label: '↩️ ಹಿಂದಿನ ಹಂತಕ್ಕೆ', action: 'SUPPORT_RESUME' },
+        { label: '🌾 ಮುಖ್ಯ ಮೆನು', action: 'SUPPORT_MAIN_MENU' },
+      ],
+    };
+  }
+  return {
+    text:
+      `☎️ *Krishi Saathi Farmer Customer Support*\n\n` +
+      `Facing trouble at any step? Talk directly to our Farmer Support Executive:\n` +
+      `• *Current Step Detected:* ${params.stepLabel}\n` +
+      `• *Direct Executive Call Line:* ${dialNumber}\n\n` +
+      `👉 *Tap the number above to place a direct phone call*, reply here explaining where you are facing difficulty so our executive understands & resolves it, or tap *Request Callback* below!`,
+    buttons: [
+      { label: '📞 Request Callback', action: 'SUPPORT_REQUEST_CALL' },
+      { label: '↩️ Resume Step', action: 'SUPPORT_RESUME' },
+      { label: '🌾 Main Menu', action: 'SUPPORT_MAIN_MENU' },
+    ],
+  };
+}
+
+export function buildSupportCallbackLoggedReply(
+  locale: DemoWhatsAppLocale,
+  params: {
+    ticketId: string;
+    stepLabel: string;
+    supportPhone: string;
+    issueNote: string;
+  },
+): { text: string; buttons: EngineButton[] } {
+  const shortTicket = `SUP-${params.ticketId.slice(0, 8).toUpperCase()}`;
+  const dialNumber = params.supportPhone.replace(/[^\d+]/g, '');
+
+  if (locale === 'hi') {
+    return {
+      text:
+        `✅ *सहायता कॉल बैक अनुरोध दर्ज कर लिया गया!*\n\n` +
+        `• *टिकट आईडी:* #${shortTicket}\n` +
+        `• *कठिनाई का चरण:* ${params.stepLabel}\n` +
+        `• *नोट:* ${params.issueNote}\n` +
+        `• *तुरंत कॉल करने के लिए:* ${dialNumber}\n\n` +
+        `हमारे किसान सहायता एग्ज़ीक्यूटिव आपकी समस्या समझकर तुरंत समाधान करेंगे। आप नीचे से अपना पिछला चरण जारी रख सकते हैं:`,
+      buttons: [
+        { label: '↩️ वापस चरण पर जाएं', action: 'SUPPORT_RESUME' },
+        { label: '🌾 मुख्य मेनू', action: 'SUPPORT_MAIN_MENU' },
+      ],
+    };
+  }
+  if (locale === 'kn') {
+    return {
+      text:
+        `✅ *ಗ್ರಾಹಕ ಸಹಾಯ ಕಾಲ್ ಬ್ಯಾಕ್ ವಿನಂತಿ ದಾಖಲಾಗಿದೆ!*\n\n` +
+        `• *ಟಿಕೆಟ್ ಐಡಿ:* #${shortTicket}\n` +
+        `• *ತೊಂದರೆಯ ಹಂತ:* ${params.stepLabel}\n` +
+        `• *ವಿವರ:* ${params.issueNote}\n` +
+        `• *ನೇರ ಕರೆ ಸಂಖ್ಯೆ:* ${dialNumber}\n\n` +
+        `ನಮ್ಮ ಕಾರ್ಯನಿರ್ವಾಹಕರು ನಿಮ್ಮ ಸಮಸ್ಯೆಯನ್ನು ಪರಿಹರಿಸಲು ಶೀಘ್ರದಲ್ಲೇ ಕರೆ ಮಾಡುತ್ತಾರೆ. ನೀವು ಈಗಲೇ ಮುಂದುವರಿಸಬಹುದು:`,
+      buttons: [
+        { label: '↩️ ಹಿಂದಿನ ಹಂತಕ್ಕೆ', action: 'SUPPORT_RESUME' },
+        { label: '🌾 ಮುಖ್ಯ ಮೆನು', action: 'SUPPORT_MAIN_MENU' },
+      ],
+    };
+  }
+  return {
+    text:
+      `✅ *Customer Support Callback Requested!*\n\n` +
+      `• *Support Ticket:* #${shortTicket}\n` +
+      `• *Step Noted:* ${params.stepLabel}\n` +
+      `• *Difficulty Noted:* ${params.issueNote}\n` +
+      `• *Direct Helpline:* ${dialNumber}\n\n` +
+      `A Farmer Support Executive will call you shortly to solve this difficulty. You can also resume right where you left off:`,
+    buttons: [
+      { label: '↩️ Resume Step', action: 'SUPPORT_RESUME' },
+      { label: '🌾 Main Menu', action: 'SUPPORT_MAIN_MENU' },
+    ],
   };
 }

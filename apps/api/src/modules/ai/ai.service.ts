@@ -36,6 +36,12 @@ export interface ConversationalListingExtract {
   detectedLocale?: SupportedFarmerLocale;
 }
 
+export interface OnboardingDetailAnalysis {
+  needsFollowUp: boolean;
+  normalizedSummary: string;
+  followUpQuestion?: string;
+}
+
 interface GeminiStepPart {
   type: string;
   text?: string;
@@ -139,6 +145,87 @@ const CONVERSATION_EXTRACT_SCHEMA = {
     'detectedLocale',
   ],
 } as const;
+
+const ONBOARDING_DETAIL_SCHEMA = {
+  type: 'object',
+  properties: {
+    needsFollowUp: {
+      type: 'boolean',
+      description:
+        'TRUE if the input is only a broad city/district name (for location) or just a crop name without acreage/variety/quantity/readiness (for crops), so an optional polite follow-up helps the Human Inspector. FALSE if already sufficiently detailed.',
+    },
+    normalizedSummary: {
+      type: 'string',
+      description: 'Clean normalized version of what the farmer entered so far.',
+    },
+    followUpQuestion: {
+      type: 'string',
+      description:
+        'A warm, concise 1-to-2 sentence optional follow-up prompt in the farmer requested language (en/hi/kn) acknowledging that their input was already saved and kindly asking if they can add village/taluk/pincode (for location) or variety/acres/readiness (for crops), reminding them they can skip anytime. Empty string if needsFollowUp is false.',
+    },
+  },
+  required: ['needsFollowUp', 'normalizedSummary', 'followUpQuestion'],
+} as const;
+
+function deterministicAnalyzeOnboardingDetail(input: {
+  kind: 'location' | 'crops';
+  value: string;
+  locale: SupportedFarmerLocale;
+}): OnboardingDetailAnalysis {
+  const clean = normalizeIndicDigits(input.value).trim();
+  if (input.kind === 'location') {
+    const commaParts = clean
+      .split(',')
+      .map((p) => p.trim())
+      .filter(Boolean);
+    const hasSpecificLocality =
+      /\b\d{6}\b/.test(clean) ||
+      /village|gram|hobli|taluk|taluq|tehsil|block|mandal|pin|road|near|dist|district|post|गाँव|गांव|ग्राम|तालुका|तहसील|जिला|ಪಂಚಾಯತಿ|ತಾಲ್ಲೂಕು|ಗ್ರಾಮ|ಜಿಲ್ಲೆ/i.test(
+        clean,
+      ) ||
+      commaParts.length >= 3 ||
+      clean.length >= 28;
+
+    if (hasSpecificLocality) {
+      return { needsFollowUp: false, normalizedSummary: clean };
+    }
+
+    const followUpQuestion =
+      input.locale === 'hi'
+        ? `✅ *${clean}* सहेजा गया! मानव निरीक्षक जांच तेज़ करने के लिए चाहें तो अपना *गाँव / तालुका, पिनकोड या नज़दीकी मंडी* लिखें — या बिना किसी रुकावट के नीचे *आगे बढ़ें* दबाएं।`
+        : input.locale === 'kn'
+          ? `✅ *${clean}* ಉಳಿಸಲಾಗಿದೆ! ಮಾನವ ಅಧಿಕಾರಿ ಪರಿಶೀಲನೆಗೆ ಬಯಸಿದರೆ ನಿಮ್ಮ *ಗ್ರಾಮ / ತಾಲ್ಲೂಕು, ಪಿನ್‌ಕೋಡ್ ಅಥವಾ ಸಮೀಪದ ಮಂಡಿ* ಸೇರಿಸಿ — ಅಥವಾ ತಕ್ಷಣ *ಮುಂದುವರಿಸಿ* ಒತ್ತಿ.`
+          : `✅ Got it, *${clean}* is saved! To help our Human Inspector reach you faster, could you optionally share your *Village / Taluk, Pincode, or nearby Mandi*? (Or tap *Skip & Continue* anytime — no barrier!)`;
+
+    return {
+      needsFollowUp: true,
+      normalizedSummary: clean,
+      followUpQuestion,
+    };
+  }
+
+  const hasCropContext =
+    /\d|acre|ekad|ekre|hectare|guntha|bigha|kg|quintal|qtl|ton|mt|ready|harvest|week|month|variety|organic|hybrid|एकड़|बीघा|हेक्टेयर|क्विंटल|टन|किस्म|ಎಕರೆ|ಕ್ವಿಂಟಾಲ್|ಟನ್|ತಳಿ/i.test(
+      clean,
+    ) || clean.length >= 34;
+
+  if (hasCropContext) {
+    return { needsFollowUp: false, normalizedSummary: clean };
+  }
+
+  const followUpQuestion =
+    input.locale === 'hi'
+      ? `✅ *${clean}* सहेजा गया! चाहें तो अपनी फसल की *किस्म, लगभग एकड़ / मात्रा या कटाई की तैयारी* बताएं — या बिना रुके *आगे बढ़ें* दबाएं।`
+      : input.locale === 'kn'
+        ? `✅ *${clean}* ಉಳಿಸಲಾಗಿದೆ! ಬಯಸಿದರೆ ನಿಮ್ಮ ಬೆಳೆಯ *ತಳಿ, ಅಂದಾಜು ಎಕರೆ / ಪ್ರಮಾಣ ಅಥವಾ ಕಟಾವು ಸಮಯ* ಸೇರಿಸಿ — ಅಥವಾ ತಕ್ಷಣ *ಮುಂದುವರಿಸಿ* ಒತ್ತಿ.`
+        : `✅ Saved *${clean}*! Optionally, could you share your *Crop Variety, Approx Farm Size / Acres, or Ready Quantity*? (Or tap *Skip & Submit* to finish right now!)`;
+
+  return {
+    needsFollowUp: true,
+    normalizedSummary: clean,
+    followUpQuestion,
+  };
+}
 
 /**
  * Converts Devanagari (`०-९`) and Kannada (`೦-೯`) digits into standard ASCII `0-9`.
@@ -995,6 +1082,77 @@ export class AiService {
       });
 
       return merged;
+    } catch {
+      return deterministic;
+    }
+  }
+
+  /**
+   * Analyzes whether an onboarding location or crop answer can benefit from an optional
+   * non-blocking follow-up (e.g. asking village/taluk when only a city name was entered, or
+   * acreage/variety when only a crop name was entered), always saving initial input cleanly.
+   */
+  async analyzeOnboardingDetail(input: {
+    kind: 'location' | 'crops';
+    value: string;
+    farmerName?: string;
+    location?: string;
+    locale: SupportedFarmerLocale;
+  }): Promise<OnboardingDetailAnalysis> {
+    const deterministic = deterministicAnalyzeOnboardingDetail({
+      kind: input.kind,
+      value: input.value,
+      locale: input.locale,
+    });
+
+    const apiKey = this.resolveApiKey();
+    if (!apiKey || !deterministic.needsFollowUp) {
+      return deterministic;
+    }
+
+    const startedAt = Date.now();
+    try {
+      const prompt =
+        input.kind === 'location'
+          ? `An Indian farmer named "${input.farmerName ?? 'Farmer'}" entered "${input.value}" as their farm location during WhatsApp onboarding. ` +
+            `Language requested: ${input.locale} ("en" English, "hi" Hindi Devanagari, "kn" Kannada). ` +
+            `If this is only a broad city/district name without village/taluk/pincode/landmark, set needsFollowUp=true and write a warm, encouraging optional question asking for village/taluk/pincode while explicitly noting "${input.value}" is already saved and they can skip anytime. If already specific enough, set needsFollowUp=false.`
+          : `An Indian farmer in "${input.location ?? 'India'}" entered "${input.value}" as their primary crops/farm detail during WhatsApp onboarding. ` +
+            `Language requested: ${input.locale} ("en" English, "hi" Hindi Devanagari, "kn" Kannada). ` +
+            `If this lacks farm size/acres, expected quantity, crop variety, or harvest readiness, set needsFollowUp=true and write a warm optional question inviting any of those details while noting "${input.value}" is already saved and they can skip anytime. If already detailed enough, set needsFollowUp=false.`;
+
+      const cascadeRes = await this.callInteractionsCascade({
+        apiKey,
+        input: prompt,
+        responseSchema: ONBOARDING_DETAIL_SCHEMA,
+        timeoutMs: 7_000,
+      });
+      if (!cascadeRes) return deterministic;
+
+      const parsed = JSON.parse(stripCodeFences(cascadeRes.outputText)) as {
+        needsFollowUp?: boolean;
+        normalizedSummary?: string;
+        followUpQuestion?: string;
+      };
+
+      const result: OnboardingDetailAnalysis = {
+        needsFollowUp: Boolean(parsed.needsFollowUp),
+        normalizedSummary:
+          parsed.normalizedSummary?.trim() || deterministic.normalizedSummary,
+        followUpQuestion: parsed.needsFollowUp
+          ? parsed.followUpQuestion?.trim() || deterministic.followUpQuestion
+          : undefined,
+      };
+
+      await this.recordAnalysis({
+        analysisType:
+          input.kind === 'location' ? 'ONBOARD_LOCATION' : 'ONBOARD_CROPS',
+        model: cascadeRes.usedModel,
+        outputJson: JSON.stringify(result),
+        latencyMs: Date.now() - startedAt,
+      });
+
+      return result;
     } catch {
       return deterministic;
     }

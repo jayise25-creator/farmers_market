@@ -39,6 +39,9 @@ import {
 import {
   buildAskCropTipSuffix,
   buildBidAcceptedReply,
+  buildCustomerSupportMenuReply,
+  buildFarmerOnboardCropsFollowUpReply,
+  buildFarmerOnboardLocationFollowUpReply,
   buildFarmerOnboardQueuedReply,
   buildFarmerOnboardStep1NameReply,
   buildFarmerOnboardStep2LocationReply,
@@ -50,7 +53,10 @@ import {
   buildMediaQueuedReply,
   buildPhotoMismatchReply,
   buildRealAskMediaReply,
+  buildSupportCallbackLoggedReply,
   buildVoiceFallbackReply,
+  formatStepLabelForSupport,
+  withCustomerSupportButton,
 } from './whatsapp-i18n';
 
 function formatInboundSummary(msg: ParsedInboundMessage): string {
@@ -69,6 +75,11 @@ function formatInboundSummary(msg: ParsedInboundMessage): string {
     }
     if (act === 'REAL_CONTINUE_DRAFT') return '🌾 Continue Listing';
     if (act === 'ONBOARD_USE_NAME') return '✅ Confirm My Name';
+    if (act === 'ONBOARD_SKIP_FOLLOWUP') return '⏭️ Skip & Continue';
+    if (act === 'SUPPORT_MENU') return '☎️ Customer Support';
+    if (act === 'SUPPORT_REQUEST_CALL') return '📞 Request Executive Callback';
+    if (act === 'SUPPORT_RESUME') return '↩️ Resume Previous Step';
+    if (act === 'SUPPORT_MAIN_MENU') return '🌾 Main Menu';
     if (act.startsWith('ONBOARD_CROPS:')) return `🌱 ${act.slice('ONBOARD_CROPS:'.length)}`;
     if (act.startsWith('SELECT_CROP:')) return `🌾 ${act.slice('SELECT_CROP:'.length)}`;
     if (act.startsWith('SELECT_QTY:')) return `📦 ${act.slice('SELECT_QTY:'.length)} kg`;
@@ -223,7 +234,7 @@ export class WhatsAppBotService {
       }
     }
 
-    // 1.5 First-Time Farmer Onboarding Flow (Collect Basic Details -> Human Inspector Queue)
+    // 1.4 Customer Support Service (accessible from ANY step or menu without losing progress)
     const actionTrimmed = (msg.buttonAction ?? '').trim();
     if (actionTrimmed.startsWith('LOCALE:')) {
       const nextLoc = normalizeDemoLocale(actionTrimmed.slice('LOCALE:'.length));
@@ -242,6 +253,18 @@ export class WhatsAppBotService {
           data: { preferredLocale: nextLoc },
         }),
       ]);
+      if (draft.step.startsWith('SUPPORT:')) {
+        await this.metaClient.sendAndRecord({
+          toPhone: storedPhone,
+          farmerName: farmerUser.displayName ?? displayName,
+          locale: nextLoc,
+          ...buildCustomerSupportMenuReply(nextLoc, {
+            stepLabel: formatStepLabelForSupport(draft.step, nextLoc),
+            supportPhone: process.env.SUPPORT_EXECUTIVE_PHONE?.trim() || '+918867483330',
+          }),
+        });
+        return;
+      }
       if (farmerProfile.onboardingStatus !== 'COMPLETE') {
         await this.sendOnboardingPromptForStep(
           draft.step,
@@ -249,6 +272,7 @@ export class WhatsAppBotService {
           farmerUser.displayName ?? displayName,
           draft.location,
           nextLoc,
+          draft.cropName,
         );
         return;
       }
@@ -256,6 +280,19 @@ export class WhatsAppBotService {
       return;
     }
 
+    const handledSupport = await this.handleCustomerSupportFlow({
+      action: actionTrimmed,
+      text: effectiveText,
+      storedPhone,
+      farmerUserId: farmerUser.id,
+      farmerName: farmerUser.displayName ?? displayName,
+      locale,
+      onboardingStatus: farmerProfile.onboardingStatus,
+      draft,
+    });
+    if (handledSupport) return;
+
+    // 1.5 First-Time Farmer Onboarding Flow (Collect Basic Details + Optional AI Follow-Up -> Human Inspector Queue)
     if (farmerProfile.onboardingStatus !== 'COMPLETE') {
       const handled = await this.handleFirstTimeFarmerOnboarding({
         farmerUserId: farmerUser.id,
@@ -962,7 +999,7 @@ export class WhatsAppBotService {
       farmerName,
       locale,
       text,
-      buttons,
+      buttons: withCustomerSupportButton(buttons, locale),
     });
   }
 
@@ -1151,7 +1188,37 @@ export class WhatsAppBotService {
     farmerName: string,
     location: string,
     locale: DemoWhatsAppLocale,
+    savedCrops?: string | null,
   ): Promise<void> {
+    if (step === 'ONBOARD_LOCATION_FOLLOWUP') {
+      const analysis =
+        typeof this.ai?.analyzeOnboardingDetail === 'function'
+          ? await this.ai.analyzeOnboardingDetail({
+              kind: 'location',
+              value: location,
+              farmerName,
+              locale,
+            })
+          : {
+              needsFollowUp: true,
+              normalizedSummary: location,
+              followUpQuestion: `✅ *${location}* is saved! Could you optionally add your Village / Taluk / Pincode?`,
+            };
+      const prompt = buildFarmerOnboardLocationFollowUpReply(locale, {
+        savedLocation: location,
+        aiPrompt:
+          analysis.followUpQuestion ??
+          `✅ *${location}* is saved! Add Village / Taluk or skip.`,
+      });
+      await this.metaClient.sendAndRecord({
+        toPhone: storedPhone,
+        farmerName,
+        locale,
+        text: prompt.text,
+        buttons: withCustomerSupportButton(prompt.buttons, locale),
+      });
+      return;
+    }
     if (step === 'ONBOARD_LOCATION') {
       const prompt = buildFarmerOnboardStep2LocationReply(locale, farmerName);
       await this.metaClient.sendAndRecord({
@@ -1159,7 +1226,38 @@ export class WhatsAppBotService {
         farmerName,
         locale,
         text: prompt.text,
-        buttons: prompt.buttons,
+        buttons: withCustomerSupportButton(prompt.buttons, locale),
+      });
+      return;
+    }
+    if (step === 'ONBOARD_CROPS_FOLLOWUP') {
+      const cropsVal = savedCrops?.trim() || 'Farm Produce';
+      const analysis =
+        typeof this.ai?.analyzeOnboardingDetail === 'function'
+          ? await this.ai.analyzeOnboardingDetail({
+              kind: 'crops',
+              value: cropsVal,
+              farmerName,
+              location,
+              locale,
+            })
+          : {
+              needsFollowUp: true,
+              normalizedSummary: cropsVal,
+              followUpQuestion: `✅ *${cropsVal}* is saved! Optionally add acres or variety, or skip.`,
+            };
+      const prompt = buildFarmerOnboardCropsFollowUpReply(locale, {
+        savedCrops: cropsVal,
+        aiPrompt:
+          analysis.followUpQuestion ??
+          `✅ *${cropsVal}* is saved! Add acres/variety or skip to submit.`,
+      });
+      await this.metaClient.sendAndRecord({
+        toPhone: storedPhone,
+        farmerName,
+        locale,
+        text: prompt.text,
+        buttons: withCustomerSupportButton(prompt.buttons, locale),
       });
       return;
     }
@@ -1170,7 +1268,7 @@ export class WhatsAppBotService {
         farmerName,
         locale,
         text: prompt.text,
-        buttons: prompt.buttons,
+        buttons: withCustomerSupportButton(prompt.buttons, locale),
       });
       return;
     }
@@ -1180,8 +1278,184 @@ export class WhatsAppBotService {
       farmerName,
       locale,
       text: prompt.text,
-      buttons: prompt.buttons,
+      buttons: withCustomerSupportButton(prompt.buttons, locale),
     });
+  }
+
+  private async handleCustomerSupportFlow(params: {
+    action: string;
+    text: string;
+    storedPhone: string;
+    farmerUserId: string;
+    farmerName: string;
+    locale: DemoWhatsAppLocale;
+    onboardingStatus: string;
+    draft: {
+      id: string;
+      farmerName: string;
+      location: string;
+      step: string;
+      cropName: string | null;
+      quantityKg: number | null;
+      reservePricePerKg: number | null;
+      biddingDurationHours: number | null;
+    };
+  }): Promise<boolean> {
+    const supportPhone = process.env.SUPPORT_EXECUTIVE_PHONE?.trim() || '+918867483330';
+    const cleanText = params.text.trim();
+    const isExplicitHelpText =
+      !params.action &&
+      Boolean(cleanText) &&
+      (/^\s*(help|support|customer\s*support|customer\s*care|helpline)\s*$/i.test(cleanText) ||
+        /\b(customer\s*support|customer\s*care|call\s+executive|talk\s+to\s+(someone|human|executive|agent)|facing\s+difficulty)\b/i.test(
+          cleanText,
+        ) ||
+        /ग्राहक\s*सहायता|कॉल\s*करें|मदद\s*चाहिए|ಗ್ರಾಹಕ\s*ಸಹಾಯ|ಕರೆ\s*ಮಾಡಿ|ಸಹಾಯ\s*ಬೇಕು/.test(
+          cleanText,
+        ));
+
+    const prevStep = params.draft.step.startsWith('SUPPORT:')
+      ? params.draft.step.slice('SUPPORT:'.length) || 'ASK_CROP'
+      : params.draft.step;
+
+    if (params.action === 'SUPPORT_MENU' || isExplicitHelpText) {
+      if (!params.draft.step.startsWith('SUPPORT:')) {
+        await this.prisma.marketListingDraft.update({
+          where: { id: params.draft.id },
+          data: { step: `SUPPORT:${prevStep.slice(0, 31)}` },
+        });
+      }
+      const reply = buildCustomerSupportMenuReply(params.locale, {
+        stepLabel: formatStepLabelForSupport(prevStep, params.locale),
+        supportPhone,
+      });
+      await this.metaClient.sendAndRecord({
+        toPhone: params.storedPhone,
+        farmerName: params.farmerName,
+        locale: params.locale,
+        text: reply.text,
+        buttons: reply.buttons,
+      });
+      return true;
+    }
+
+    if (params.action === 'SUPPORT_RESUME') {
+      await this.prisma.marketListingDraft.update({
+        where: { id: params.draft.id },
+        data: { step: prevStep },
+      });
+      if (params.onboardingStatus !== 'COMPLETE' || prevStep.startsWith('ONBOARD_')) {
+        await this.sendOnboardingPromptForStep(
+          prevStep,
+          params.storedPhone,
+          params.farmerName,
+          params.draft.location,
+          params.locale,
+          params.draft.cropName,
+        );
+        return true;
+      }
+      if (prevStep.startsWith('ASK_')) {
+        await this.promptNextMissingField(
+          params.storedPhone,
+          params.farmerName,
+          params.locale,
+          params.draft,
+        );
+        return true;
+      }
+      await this.sendWelcomeMenu(params.storedPhone, params.farmerName, params.locale);
+      return true;
+    }
+
+    if (params.action === 'SUPPORT_MAIN_MENU') {
+      const targetStep =
+        params.onboardingStatus !== 'COMPLETE' ? prevStep : 'ASK_CROP';
+      await this.prisma.marketListingDraft.update({
+        where: { id: params.draft.id },
+        data: { step: targetStep },
+      });
+      if (params.onboardingStatus !== 'COMPLETE') {
+        await this.sendOnboardingPromptForStep(
+          targetStep,
+          params.storedPhone,
+          params.farmerName,
+          params.draft.location,
+          params.locale,
+          params.draft.cropName,
+        );
+      } else {
+        await this.sendWelcomeMenu(params.storedPhone, params.farmerName, params.locale);
+      }
+      return true;
+    }
+
+    const isSubmittingDifficulty =
+      params.action === 'SUPPORT_REQUEST_CALL' ||
+      (params.draft.step.startsWith('SUPPORT:') && !params.action && Boolean(cleanText));
+
+    if (isSubmittingDifficulty) {
+      const stepDesc = formatStepLabelForSupport(prevStep, 'en');
+      const issueNote =
+        params.action === 'SUPPORT_REQUEST_CALL'
+          ? `Executive call requested while on ${stepDesc}`
+          : cleanText.slice(0, 180);
+
+      const ticket = await this.prisma.$transaction(async (tx) => {
+        const supportCase = await tx.verificationCase.create({
+          data: {
+            type: VerificationType.MOBILE,
+            subjectType: VerificationSubjectType.FARMER,
+            status: VerificationStatus.PENDING,
+            submissionStatus: VerificationSubmissionStatus.PENDING,
+            subjectUserId: params.farmerUserId,
+            submittedByUserId: params.farmerUserId,
+            applicantName: `[SUPPORT CALL] ${params.farmerName} (${params.storedPhone})`,
+            location: params.draft.location,
+            officerNotes: `Difficulty at ${stepDesc}: ${issueNote}`,
+          },
+        });
+
+        await tx.verificationDocument.create({
+          data: {
+            verificationCaseId: supportCase.id,
+            documentType: VerificationDocumentType.FARM_LAND_RECORD,
+            documentNumber: params.storedPhone,
+            fileName: `Support Call (${stepDesc}): ${issueNote}`.slice(0, 200),
+            fileUrl: 'whatsapp://customer-support',
+            status: VerificationSubmissionStatus.PENDING,
+          },
+        });
+
+        await tx.verificationAuditEvent.create({
+          data: {
+            verificationCaseId: supportCase.id,
+            actorUserId: params.farmerUserId,
+            action: VerificationAuditAction.SUBMITTED,
+            notes: `Farmer requested executive call at ${stepDesc}: ${issueNote}`,
+          },
+        });
+
+        return supportCase;
+      });
+
+      const loggedMsg = buildSupportCallbackLoggedReply(params.locale, {
+        ticketId: ticket.id,
+        stepLabel: formatStepLabelForSupport(prevStep, params.locale),
+        supportPhone,
+        issueNote,
+      });
+      await this.metaClient.sendAndRecord({
+        toPhone: params.storedPhone,
+        farmerName: params.farmerName,
+        locale: params.locale,
+        text: loggedMsg.text,
+        buttons: loggedMsg.buttons,
+      });
+      return true;
+    }
+
+    return false;
   }
 
   private async handleFirstTimeFarmerOnboarding(params: {
@@ -1196,6 +1470,7 @@ export class WhatsAppBotService {
       farmerName: string;
       location: string;
       step: string;
+      cropName?: string | null;
     };
     text: string;
     buttonAction: string;
@@ -1244,10 +1519,16 @@ export class WhatsAppBotService {
         farmerName: params.profileDisplayName,
         locale: params.locale,
         text: step1.text,
-        buttons: step1.buttons,
+        buttons: withCustomerSupportButton(step1.buttons, params.locale),
       });
       return true;
     }
+
+    const isSkipFollowUp =
+      params.buttonAction === 'ONBOARD_SKIP_FOLLOWUP' ||
+      /^(skip|no|nope|na|n\/a|none|next|continue|done|submit|ok|later|not now|don'?t know|dont know|नहीं|आगे|छोड़ें|स्किप|ಬೇಡ|ಮುಂದೆ)$/i.test(
+        cleanText,
+      );
 
     // Step 1/3: Capture Farmer Full Name -> ask Step 2/3 Location
     if (params.draft.step === 'ONBOARD_NAME') {
@@ -1275,7 +1556,7 @@ export class WhatsAppBotService {
           farmerName: params.profileDisplayName,
           locale: params.locale,
           text: `${prefix}${step1.text}`,
-          buttons: step1.buttons,
+          buttons: withCustomerSupportButton(step1.buttons, params.locale),
         });
         return true;
       }
@@ -1302,12 +1583,12 @@ export class WhatsAppBotService {
         farmerName: safeName,
         locale: params.locale,
         text: step2.text,
-        buttons: step2.buttons,
+        buttons: withCustomerSupportButton(step2.buttons, params.locale),
       });
       return true;
     }
 
-    // Step 2/3: Capture Village / District / State -> ask Step 3/3 Crops & Farm Size
+    // Step 2/3: Save Location Immediately -> Optional AI Follow-Up if broad (never blocking!)
     if (params.draft.step === 'ONBOARD_LOCATION') {
       if (!cleanText || cleanText.length < 2 || isGreeting) {
         const step2 = buildFarmerOnboardStep2LocationReply(
@@ -1319,12 +1600,41 @@ export class WhatsAppBotService {
           farmerName: params.draft.farmerName,
           locale: params.locale,
           text: step2.text,
-          buttons: step2.buttons,
+          buttons: withCustomerSupportButton(step2.buttons, params.locale),
         });
         return true;
       }
 
-      const safeLocation = cleanText.slice(0, 180);
+      const safeLocation = cleanText.slice(0, 140);
+      const analysis =
+        typeof this.ai?.analyzeOnboardingDetail === 'function'
+          ? await this.ai.analyzeOnboardingDetail({
+              kind: 'location',
+              value: safeLocation,
+              farmerName: params.draft.farmerName,
+              locale: params.locale,
+            })
+          : { needsFollowUp: false, normalizedSummary: safeLocation };
+
+      if (analysis.needsFollowUp && analysis.followUpQuestion) {
+        await this.prisma.marketListingDraft.update({
+          where: { id: params.draft.id },
+          data: { location: safeLocation, step: 'ONBOARD_LOCATION_FOLLOWUP' },
+        });
+        const followUp = buildFarmerOnboardLocationFollowUpReply(params.locale, {
+          savedLocation: safeLocation,
+          aiPrompt: analysis.followUpQuestion,
+        });
+        await this.metaClient.sendAndRecord({
+          toPhone: params.storedPhone,
+          farmerName: params.draft.farmerName,
+          locale: params.locale,
+          text: followUp.text,
+          buttons: followUp.buttons,
+        });
+        return true;
+      }
+
       await this.prisma.marketListingDraft.update({
         where: { id: params.draft.id },
         data: { location: safeLocation, step: 'ONBOARD_CROPS' },
@@ -1336,12 +1646,35 @@ export class WhatsAppBotService {
         farmerName: params.draft.farmerName,
         locale: params.locale,
         text: step3.text,
-        buttons: step3.buttons,
+        buttons: withCustomerSupportButton(step3.buttons, params.locale),
       });
       return true;
     }
 
-    // Step 3/3: Capture Primary Crops & Queue for Human Inspector Verification
+    // Step 2b (Optional Non-Blocking Follow-Up): Enrich saved location OR proceed as-is on skip
+    if (params.draft.step === 'ONBOARD_LOCATION_FOLLOWUP') {
+      const enrichedLocation =
+        isSkipFollowUp || !cleanText || cleanText.length < 2 || isGreeting
+          ? params.draft.location
+          : `${params.draft.location} — ${cleanText}`.slice(0, 180);
+
+      await this.prisma.marketListingDraft.update({
+        where: { id: params.draft.id },
+        data: { location: enrichedLocation, step: 'ONBOARD_CROPS' },
+      });
+
+      const step3 = buildFarmerOnboardStep3CropsReply(params.locale, enrichedLocation);
+      await this.metaClient.sendAndRecord({
+        toPhone: params.storedPhone,
+        farmerName: params.draft.farmerName,
+        locale: params.locale,
+        text: step3.text,
+        buttons: withCustomerSupportButton(step3.buttons, params.locale),
+      });
+      return true;
+    }
+
+    // Step 3/3: Save Crops Immediately -> Optional AI Follow-Up if brief OR finalize cleanly
     if (params.draft.step === 'ONBOARD_CROPS') {
       const cropsAnswer = params.buttonAction.startsWith('ONBOARD_CROPS:')
         ? params.buttonAction.slice('ONBOARD_CROPS:'.length).trim()
@@ -1357,103 +1690,177 @@ export class WhatsAppBotService {
           farmerName: params.draft.farmerName,
           locale: params.locale,
           text: step3.text,
-          buttons: step3.buttons,
+          buttons: withCustomerSupportButton(step3.buttons, params.locale),
         });
         return true;
       }
 
-      const verificationCase = await this.prisma.$transaction(async (tx) => {
-        const existingPending = await tx.verificationCase.findFirst({
-          where: {
-            subjectUserId: params.farmerUserId,
-            subjectType: VerificationSubjectType.FARMER,
-            submissionStatus: {
-              in: [
-                VerificationSubmissionStatus.PENDING,
-                VerificationSubmissionStatus.UNDER_REVIEW,
-                VerificationSubmissionStatus.MORE_INFO_REQUESTED,
-              ],
-            },
-          },
-          orderBy: { createdAt: 'desc' },
-        });
-
-        const vCase = existingPending
-          ? await tx.verificationCase.update({
-              where: { id: existingPending.id },
-              data: {
-                status: VerificationStatus.PENDING,
-                submissionStatus: VerificationSubmissionStatus.PENDING,
-                applicantName: `${params.draft.farmerName} (${params.storedPhone})`,
-                location: params.draft.location,
-                submittedAt: new Date(),
-              },
+      const analysis =
+        typeof this.ai?.analyzeOnboardingDetail === 'function'
+          ? await this.ai.analyzeOnboardingDetail({
+              kind: 'crops',
+              value: cropsAnswer,
+              farmerName: params.draft.farmerName,
+              location: params.draft.location,
+              locale: params.locale,
             })
-          : await tx.verificationCase.create({
-              data: {
-                type: VerificationType.IDENTITY,
-                subjectType: VerificationSubjectType.FARMER,
-                status: VerificationStatus.PENDING,
-                submissionStatus: VerificationSubmissionStatus.PENDING,
-                subjectUserId: params.farmerUserId,
-                submittedByUserId: params.farmerUserId,
-                applicantName: `${params.draft.farmerName} (${params.storedPhone})`,
-                location: params.draft.location,
-              },
-            });
+          : { needsFollowUp: false, normalizedSummary: cropsAnswer };
 
-        await tx.verificationDocument.create({
-          data: {
-            verificationCaseId: vCase.id,
-            documentType: VerificationDocumentType.FARM_LAND_RECORD,
-            documentNumber: params.storedPhone,
-            fileName: `WhatsApp Farm & Crops: ${cropsAnswer.slice(0, 180)}`,
-            fileUrl: 'whatsapp://farmer-onboarding',
-            status: VerificationSubmissionStatus.PENDING,
-          },
-        });
-
-        await tx.verificationAuditEvent.create({
-          data: {
-            verificationCaseId: vCase.id,
-            actorUserId: params.farmerUserId,
-            action: VerificationAuditAction.SUBMITTED,
-            notes: `First-time WhatsApp farmer onboarding submitted (${params.draft.location} | ${cropsAnswer.slice(0, 120)})`,
-          },
-        });
-
-        await tx.farmerProfile.update({
-          where: { id: params.profileId },
-          data: { onboardingStatus: 'COMPLETE' },
-        });
-
-        await tx.marketListingDraft.update({
+      if (analysis.needsFollowUp && analysis.followUpQuestion) {
+        const savedCrops = cropsAnswer.slice(0, 160);
+        await this.prisma.marketListingDraft.update({
           where: { id: params.draft.id },
-          data: { step: 'ASK_CROP' },
+          data: { cropName: savedCrops, step: 'ONBOARD_CROPS_FOLLOWUP' },
         });
+        const followUp = buildFarmerOnboardCropsFollowUpReply(params.locale, {
+          savedCrops,
+          aiPrompt: analysis.followUpQuestion,
+        });
+        await this.metaClient.sendAndRecord({
+          toPhone: params.storedPhone,
+          farmerName: params.draft.farmerName,
+          locale: params.locale,
+          text: followUp.text,
+          buttons: followUp.buttons,
+        });
+        return true;
+      }
 
-        return vCase;
-      });
-
-      const queuedMsg = buildFarmerOnboardQueuedReply(params.locale, {
+      await this.finalizeFarmerOnboardingToQueue({
+        farmerUserId: params.farmerUserId,
+        profileId: params.profileId,
+        draftId: params.draft.id,
         farmerName: params.draft.farmerName,
         location: params.draft.location,
-        crops: cropsAnswer,
+        cropsSummary: cropsAnswer,
         storedPhone: params.storedPhone,
-        caseId: verificationCase.id,
-      });
-
-      await this.metaClient.sendAndRecord({
-        toPhone: params.storedPhone,
-        farmerName: params.draft.farmerName,
         locale: params.locale,
-        text: queuedMsg.text,
-        buttons: queuedMsg.buttons,
+      });
+      return true;
+    }
+
+    // Step 3b (Optional Non-Blocking Follow-Up): Merge extra crop detail OR finalize immediately on skip
+    if (params.draft.step === 'ONBOARD_CROPS_FOLLOWUP') {
+      const baseCrops = params.draft.cropName?.trim() || 'Farm Crops';
+      const finalCrops =
+        isSkipFollowUp || !cleanText || cleanText.length < 2 || isGreeting
+          ? baseCrops
+          : `${baseCrops} — ${cleanText}`.slice(0, 180);
+
+      await this.finalizeFarmerOnboardingToQueue({
+        farmerUserId: params.farmerUserId,
+        profileId: params.profileId,
+        draftId: params.draft.id,
+        farmerName: params.draft.farmerName,
+        location: params.draft.location,
+        cropsSummary: finalCrops,
+        storedPhone: params.storedPhone,
+        locale: params.locale,
       });
       return true;
     }
 
     return false;
+  }
+
+  private async finalizeFarmerOnboardingToQueue(params: {
+    farmerUserId: string;
+    profileId: string;
+    draftId: string;
+    farmerName: string;
+    location: string;
+    cropsSummary: string;
+    storedPhone: string;
+    locale: DemoWhatsAppLocale;
+  }): Promise<void> {
+    const verificationCase = await this.prisma.$transaction(async (tx) => {
+      const existingPending = await tx.verificationCase.findFirst({
+        where: {
+          subjectUserId: params.farmerUserId,
+          subjectType: VerificationSubjectType.FARMER,
+          submissionStatus: {
+            in: [
+              VerificationSubmissionStatus.PENDING,
+              VerificationSubmissionStatus.UNDER_REVIEW,
+              VerificationSubmissionStatus.MORE_INFO_REQUESTED,
+            ],
+          },
+        },
+        orderBy: { createdAt: 'desc' },
+      });
+
+      const vCase = existingPending
+        ? await tx.verificationCase.update({
+            where: { id: existingPending.id },
+            data: {
+              status: VerificationStatus.PENDING,
+              submissionStatus: VerificationSubmissionStatus.PENDING,
+              applicantName: `${params.farmerName} (${params.storedPhone})`,
+              location: params.location,
+              submittedAt: new Date(),
+            },
+          })
+        : await tx.verificationCase.create({
+            data: {
+              type: VerificationType.IDENTITY,
+              subjectType: VerificationSubjectType.FARMER,
+              status: VerificationStatus.PENDING,
+              submissionStatus: VerificationSubmissionStatus.PENDING,
+              subjectUserId: params.farmerUserId,
+              submittedByUserId: params.farmerUserId,
+              applicantName: `${params.farmerName} (${params.storedPhone})`,
+              location: params.location,
+            },
+          });
+
+      await tx.verificationDocument.create({
+        data: {
+          verificationCaseId: vCase.id,
+          documentType: VerificationDocumentType.FARM_LAND_RECORD,
+          documentNumber: params.storedPhone,
+          fileName: `WhatsApp Farm & Crops: ${params.cropsSummary.slice(0, 180)}`,
+          fileUrl: 'whatsapp://farmer-onboarding',
+          status: VerificationSubmissionStatus.PENDING,
+        },
+      });
+
+      await tx.verificationAuditEvent.create({
+        data: {
+          verificationCaseId: vCase.id,
+          actorUserId: params.farmerUserId,
+          action: VerificationAuditAction.SUBMITTED,
+          notes: `First-time WhatsApp farmer onboarding submitted (${params.location} | ${params.cropsSummary.slice(0, 120)})`,
+        },
+      });
+
+      await tx.farmerProfile.update({
+        where: { id: params.profileId },
+        data: { onboardingStatus: 'COMPLETE' },
+      });
+
+      await tx.marketListingDraft.update({
+        where: { id: params.draftId },
+        data: { step: 'ASK_CROP', cropName: null },
+      });
+
+      return vCase;
+    });
+
+    const queuedMsg = buildFarmerOnboardQueuedReply(params.locale, {
+      farmerName: params.farmerName,
+      location: params.location,
+      crops: params.cropsSummary,
+      storedPhone: params.storedPhone,
+      caseId: verificationCase.id,
+    });
+
+    await this.metaClient.sendAndRecord({
+      toPhone: params.storedPhone,
+      farmerName: params.farmerName,
+      locale: params.locale,
+      text: queuedMsg.text,
+      buttons: withCustomerSupportButton(queuedMsg.buttons, params.locale),
+    });
   }
 
   /**

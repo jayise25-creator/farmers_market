@@ -10,6 +10,7 @@ import {
   toStoredPhone,
   toWhatsAppDigits,
 } from './whatsapp-format';
+import { withCustomerSupportButton } from './whatsapp-i18n';
 
 export interface MetaWhatsAppStatus {
   configured: boolean;
@@ -237,6 +238,7 @@ export class MetaWhatsAppClient {
     const digits = toWhatsAppDigits(params.toPhone);
     const storedPhone = toStoredPhone(digits);
     const locale = params.locale ?? 'en';
+    const buttonsWithSupport = withCustomerSupportButton(params.buttons ?? [], locale);
 
     const convo = await this.prisma.whatsAppConversation.upsert({
       where: { phoneNumber: storedPhone },
@@ -257,8 +259,8 @@ export class MetaWhatsAppClient {
         direction: WhatsAppMessageDirection.OUTBOUND,
         text: params.text.slice(0, 4000),
         buttonsJson:
-          params.buttons && params.buttons.length > 0
-            ? JSON.stringify(params.buttons).slice(0, 2000)
+          buttonsWithSupport.length > 0
+            ? JSON.stringify(buttonsWithSupport).slice(0, 2000)
             : null,
         deliveryStatus: this.isCloudApiConfigured() ? 'SENDING' : 'LOGGED_LOCAL',
       },
@@ -271,7 +273,7 @@ export class MetaWhatsAppClient {
     const payloads = buildOutboundPayloads(
       digits,
       params.text,
-      params.buttons ?? [],
+      buttonsWithSupport,
       locale,
     );
 

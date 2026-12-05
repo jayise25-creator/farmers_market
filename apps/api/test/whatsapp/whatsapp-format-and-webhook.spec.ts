@@ -7,9 +7,11 @@ import {
   VerificationSubmissionStatus,
   VerificationType,
 } from '@prisma/client';
+import { AiService } from '../../src/modules/ai/ai.service';
 import { MarketplaceService } from '../../src/modules/marketplace/marketplace.service';
 import { MetaWhatsAppClient } from '../../src/modules/whatsapp/meta-whatsapp.client';
 import { WhatsAppBotService } from '../../src/modules/whatsapp/whatsapp-bot.service';
+import { withCustomerSupportButton } from '../../src/modules/whatsapp/whatsapp-i18n';
 import { WhatsAppController } from '../../src/modules/whatsapp/whatsapp.controller';
 import {
   buildOutboundPayloads,
@@ -624,5 +626,195 @@ describe('Meta WhatsApp Cloud API formatting, HMAC signature, and webhook verifi
         text: expect.stringContaining('Step 1/3'),
       }),
     );
+  });
+
+  it('asks non-blocking AI follow-ups for broad city/crop entries without blocking, and opens Customer Support from any step', async () => {
+    const ai = new AiService({ aiCropAnalysis: { create: jest.fn() } } as never);
+    const broadLoc = await ai.analyzeOnboardingDetail({
+      kind: 'location',
+      value: 'Mysuru',
+      locale: 'en',
+    });
+    expect(broadLoc.needsFollowUp).toBe(true);
+    expect(broadLoc.normalizedSummary).toBe('Mysuru');
+
+    const detailedLoc = await ai.analyzeOnboardingDetail({
+      kind: 'location',
+      value: 'Byadgi Village, Haveri Taluk, Karnataka 581106',
+      locale: 'en',
+    });
+    expect(detailedLoc.needsFollowUp).toBe(false);
+
+    const state = {
+      user: {
+        id: 'farmer-user-sup',
+        phoneNumber: '+919876543210',
+        displayName: 'Farmer',
+      },
+      profile: {
+        id: 'fp-sup',
+        userId: 'farmer-user-sup',
+        preferredLocale: 'en',
+        onboardingStatus: 'NOT_STARTED',
+      },
+      convo: {
+        id: 'convo-sup',
+        phoneNumber: '+919876543210',
+        farmerName: 'Farmer',
+        preferredLocale: 'en',
+      },
+      draft: {
+        id: 'draft-sup',
+        farmerUserId: 'farmer-user-sup',
+        phoneNumber: '+919876543210',
+        farmerName: 'Farmer',
+        location: 'Karnataka',
+        preferredLocale: 'en',
+        cropName: null as string | null,
+        step: 'ASK_CROP',
+      },
+      cases: [] as Record<string, unknown>[],
+      docs: [] as Record<string, unknown>[],
+    };
+
+    const mockPrisma: Record<string, unknown> = {
+      $transaction: jest.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn(mockPrisma)),
+      role: { upsert: jest.fn().mockResolvedValue({ id: 'role-f', code: 'FARMER' }) },
+      user: {
+        findUnique: jest.fn(async () => state.user),
+        update: jest.fn(async ({ data }: { data: { displayName?: string } }) => {
+          if (data.displayName) state.user.displayName = data.displayName;
+          return state.user;
+        }),
+      },
+      farmerProfile: {
+        upsert: jest.fn(async () => state.profile),
+        update: jest.fn(async ({ data }: { data: Record<string, unknown> }) => {
+          Object.assign(state.profile, data);
+          return state.profile;
+        }),
+      },
+      whatsAppConversation: {
+        upsert: jest.fn(async () => state.convo),
+        update: jest.fn(async ({ data }: { data: Record<string, unknown> }) => {
+          Object.assign(state.convo, data);
+          return state.convo;
+        }),
+        updateMany: jest.fn(async ({ data }: { data: Record<string, unknown> }) => {
+          Object.assign(state.convo, data);
+          return { count: 1 };
+        }),
+      },
+      whatsAppMessage: {
+        findUnique: jest.fn().mockResolvedValue(null),
+        create: jest.fn().mockResolvedValue({ id: 'msg-1' }),
+      },
+      marketListingDraft: {
+        upsert: jest.fn(async () => state.draft),
+        update: jest.fn(async ({ data }: { data: Record<string, unknown> }) => {
+          Object.assign(state.draft, data);
+          return state.draft;
+        }),
+      },
+      verificationCase: {
+        findFirst: jest.fn().mockResolvedValue(null),
+        create: jest.fn(async ({ data }: { data: Record<string, unknown> }) => {
+          const created = { id: `case-${state.cases.length + 1}`, ...data };
+          state.cases.push(created);
+          return created;
+        }),
+      },
+      verificationDocument: {
+        create: jest.fn(async ({ data }: { data: Record<string, unknown> }) => {
+          state.docs.push(data);
+          return { id: 'doc-sup', ...data };
+        }),
+      },
+      verificationAuditEvent: {
+        create: jest.fn().mockResolvedValue({ id: 'audit-sup' }),
+      },
+    };
+
+    const sendAndRecord = jest.fn().mockResolvedValue({ ok: true });
+    const bot = new WhatsAppBotService(
+      mockPrisma as never,
+      ai,
+      { sendAndRecord, markInboundReceived: jest.fn() } as never,
+      {} as never,
+    );
+
+    // Every regular menu gets Customer Support injected
+    expect(withCustomerSupportButton([{ label: '🌾 List', action: 'REAL_START_LISTING' }], 'en')).toEqual([
+      { label: '🌾 List', action: 'REAL_START_LISTING' },
+      { label: '☎️ Customer Support', action: 'SUPPORT_MENU' },
+    ]);
+
+    // Start onboarding -> Name -> Enter broad city "Mysuru"
+    await bot.processInboundMessages([
+      { messageId: 'm1', from: '919876543210', kind: 'text', text: 'Hi' },
+      { messageId: 'm2', from: '919876543210', kind: 'text', text: 'Meenakshi' },
+      { messageId: 'm3', from: '919876543210', kind: 'text', text: 'Mysuru' },
+    ]);
+
+    expect(state.draft.location).toBe('Mysuru');
+    expect(state.draft.step).toBe('ONBOARD_LOCATION_FOLLOWUP');
+    expect(sendAndRecord).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        text: expect.stringContaining('Optional Detail'),
+        buttons: expect.arrayContaining([
+          expect.objectContaining({ action: 'ONBOARD_SKIP_FOLLOWUP' }),
+          expect.objectContaining({ action: 'SUPPORT_MENU' }),
+        ]),
+      }),
+    );
+
+    // Farmer taps Customer Support mid-follow-up -> captures issue & executive call -> resumes cleanly!
+    await bot.processInboundMessages([
+      { messageId: 'm4', from: '919876543210', kind: 'button', buttonAction: 'SUPPORT_MENU' },
+    ]);
+    expect(state.draft.step).toBe('SUPPORT:ONBOARD_LOCATION_FOLLOWUP');
+    expect(sendAndRecord).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        text: expect.stringContaining('+918867483330'),
+        buttons: expect.arrayContaining([
+          expect.objectContaining({ action: 'SUPPORT_REQUEST_CALL' }),
+          expect.objectContaining({ action: 'SUPPORT_RESUME' }),
+        ]),
+      }),
+    );
+
+    // Describe difficulty -> logs MOBILE support callback ticket
+    await bot.processInboundMessages([
+      { messageId: 'm5', from: '919876543210', kind: 'text', text: 'I do not know my pincode' },
+    ]);
+    expect(state.cases[0]).toMatchObject({
+      type: 'MOBILE',
+      subjectType: VerificationSubjectType.FARMER,
+      applicantName: '[SUPPORT CALL] Meenakshi (+919876543210)',
+    });
+
+    // Resume saved step -> Skip follow-up without barrier -> Brief crop "Tomato" -> Skip follow-up -> Queued!
+    await bot.processInboundMessages([
+      { messageId: 'm6', from: '919876543210', kind: 'button', buttonAction: 'SUPPORT_RESUME' },
+      { messageId: 'm7', from: '919876543210', kind: 'button', buttonAction: 'ONBOARD_SKIP_FOLLOWUP' },
+      { messageId: 'm8', from: '919876543210', kind: 'text', text: 'Tomato' },
+    ]);
+    expect(state.draft.cropName).toBe('Tomato');
+    expect(state.draft.step).toBe('ONBOARD_CROPS_FOLLOWUP');
+
+    await bot.processInboundMessages([
+      { messageId: 'm9', from: '919876543210', kind: 'button', buttonAction: 'ONBOARD_SKIP_FOLLOWUP' },
+    ]);
+    expect(state.profile.onboardingStatus).toBe('COMPLETE');
+    expect(state.draft.step).toBe('ASK_CROP');
+    expect(state.draft.cropName).toBeNull();
+    expect(state.cases[1]).toMatchObject({
+      type: VerificationType.IDENTITY,
+      subjectType: VerificationSubjectType.FARMER,
+      location: 'Mysuru',
+    });
+    expect(state.docs[1]).toMatchObject({
+      fileName: 'WhatsApp Farm & Crops: Tomato',
+    });
   });
 });

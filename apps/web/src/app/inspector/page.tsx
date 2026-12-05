@@ -565,7 +565,10 @@ export default function InspectorAndCoordinatorPage() {
                         <span>{kyc.applicantName ?? 'Buyer / Farmer Applicant'}</span>
                         {kyc.subjectType === 'FARMER' ? (
                           <Badge variant="secondary" className="text-[10px]">
-                            WhatsApp Farmer Verification
+                            {kyc.type === 'MOBILE' ||
+                            kyc.applicantName?.startsWith('[SUPPORT CALL]')
+                              ? '☎️ Customer Support Call Requested'
+                              : 'WhatsApp Farmer Verification'}
                           </Badge>
                         ) : null}
                       </CardTitle>
