@@ -1778,6 +1778,7 @@ export class WhatsAppBotService {
         where: {
           subjectUserId: params.farmerUserId,
           subjectType: VerificationSubjectType.FARMER,
+          type: VerificationType.IDENTITY,
           submissionStatus: {
             in: [
               VerificationSubmissionStatus.PENDING,
