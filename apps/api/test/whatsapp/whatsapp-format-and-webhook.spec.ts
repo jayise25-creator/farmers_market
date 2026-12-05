@@ -15,6 +15,7 @@ import {
   buildOutboundPayloads,
   parseInboundWebhook,
   parseWebhookStatuses,
+  toWhatsAppDigits,
 } from '../../src/modules/whatsapp/whatsapp-format';
 
 describe('Meta WhatsApp Cloud API formatting, HMAC signature, and webhook verification', () => {
@@ -532,6 +533,95 @@ describe('Meta WhatsApp Cloud API formatting, HMAC signature, and webhook verifi
         farmerName: 'Ramesh Gowda',
         locale: 'hi',
         text: expect.stringContaining('Verified'),
+      }),
+    );
+  });
+
+  it('normalizes 10-digit Indian mobile numbers and resets an existing user to Step 1/3 onboarding', async () => {
+    expect(toWhatsAppDigits('8260689877')).toBe('918260689877');
+
+    const mockPrisma: Record<string, unknown> = {
+      $transaction: jest.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn(mockPrisma)),
+      role: { upsert: jest.fn().mockResolvedValue({ id: 'role-farmer', code: 'FARMER' }) },
+      user: {
+        findMany: jest.fn().mockResolvedValue([{ id: 'u-1' }]),
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'u-1',
+          phoneNumber: '+918260689877',
+          displayName: 'Farmer',
+        }),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+      verificationCase: {
+        findMany: jest.fn().mockResolvedValue([{ id: 'vc-1' }]),
+        deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+      verificationAuditEvent: { deleteMany: jest.fn().mockResolvedValue({ count: 1 }) },
+      verificationDocument: { deleteMany: jest.fn().mockResolvedValue({ count: 1 }) },
+      farmerProfile: {
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        upsert: jest.fn().mockResolvedValue({
+          id: 'fp-1',
+          userId: 'u-1',
+          onboardingStatus: 'NOT_STARTED',
+        }),
+        update: jest.fn().mockResolvedValue({
+          id: 'fp-1',
+          userId: 'u-1',
+          onboardingStatus: 'PROFILE_IN_PROGRESS',
+        }),
+      },
+      whatsAppConversation: {
+        findMany: jest.fn().mockResolvedValue([{ id: 'c-1', phoneNumber: '+918260689877' }]),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
+        upsert: jest.fn().mockResolvedValue({
+          id: 'c-1',
+          phoneNumber: '+918260689877',
+          preferredLocale: 'en',
+        }),
+      },
+      whatsAppMessage: { deleteMany: jest.fn().mockResolvedValue({ count: 2 }) },
+      marketListingDraft: {
+        deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        upsert: jest.fn().mockResolvedValue({
+          id: 'd-1',
+          phoneNumber: '+918260689877',
+          step: 'ONBOARD_NAME',
+          preferredLocale: 'en',
+        }),
+        update: jest.fn().mockResolvedValue({
+          id: 'd-1',
+          phoneNumber: '+918260689877',
+          step: 'ONBOARD_NAME',
+          preferredLocale: 'en',
+        }),
+      },
+    };
+
+    const sendAndRecord = jest.fn().mockResolvedValue({
+      deliveredViaCloudApi: true,
+      providerMessageId: 'wamid.reset.1',
+    });
+    const bot = new WhatsAppBotService(
+      mockPrisma as never,
+      {} as never,
+      { sendAndRecord } as never,
+      {} as never,
+    );
+
+    const res = await bot.resetFarmerAndStartOnboarding({
+      phoneNumber: '8260689877',
+      startOnboarding: true,
+    });
+
+    expect(res.phoneNumber).toBe('+918260689877');
+    expect(res.onboardingStatus).toBe('PROFILE_IN_PROGRESS');
+    expect(sendAndRecord).toHaveBeenCalledWith(
+      expect.objectContaining({
+        toPhone: '+918260689877',
+        text: expect.stringContaining('Step 1/3'),
       }),
     );
   });

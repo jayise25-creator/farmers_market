@@ -1455,4 +1455,150 @@ export class WhatsAppBotService {
 
     return false;
   }
+
+  /**
+   * Resets a farmer's WhatsApp identity & onboarding state so they experience
+   * the first-time 3-step onboarding flow again, and optionally immediately sends Step 1/3.
+   */
+  async resetFarmerAndStartOnboarding(params: {
+    phoneNumber: string;
+    startOnboarding?: boolean;
+  }) {
+    const digits = toWhatsAppDigits(params.phoneNumber);
+    const storedPhone = toStoredPhone(digits);
+    const barePhone = digits.startsWith('91') && digits.length === 12
+      ? `+${digits.slice(2)}`
+      : null;
+    const phoneVariants = Array.from(
+      new Set([storedPhone, ...(barePhone ? [barePhone] : [])]),
+    );
+
+    await this.prisma.$transaction(async (tx) => {
+      const users = await tx.user.findMany({
+        where: { phoneNumber: { in: phoneVariants } },
+        select: { id: true },
+      });
+      const userIds = users.map((u) => u.id);
+
+      if (userIds.length > 0) {
+        const cases = await tx.verificationCase.findMany({
+          where: {
+            subjectUserId: { in: userIds },
+            subjectType: VerificationSubjectType.FARMER,
+          },
+          select: { id: true },
+        });
+        const caseIds = cases.map((c) => c.id);
+
+        if (caseIds.length > 0) {
+          await tx.verificationAuditEvent.deleteMany({
+            where: { verificationCaseId: { in: caseIds } },
+          });
+          await tx.verificationDocument.deleteMany({
+            where: { verificationCaseId: { in: caseIds } },
+          });
+          await tx.verificationCase.deleteMany({
+            where: { id: { in: caseIds } },
+          });
+        }
+
+        await tx.farmerProfile.updateMany({
+          where: { userId: { in: userIds } },
+          data: {
+            onboardingStatus: 'NOT_STARTED',
+            preferredLocale: 'en',
+          },
+        });
+
+        await tx.user.updateMany({
+          where: { id: { in: userIds } },
+          data: { displayName: 'Farmer' },
+        });
+      }
+
+      const convos = await tx.whatsAppConversation.findMany({
+        where: { phoneNumber: { in: phoneVariants } },
+        select: { id: true, phoneNumber: true },
+      });
+      const convoIds = convos.map((c) => c.id);
+      if (convoIds.length > 0) {
+        await tx.whatsAppMessage.deleteMany({
+          where: { conversationId: { in: convoIds } },
+        });
+      }
+
+      if (barePhone) {
+        await tx.marketListingDraft.deleteMany({
+          where: { phoneNumber: barePhone },
+        });
+        await tx.whatsAppConversation.deleteMany({
+          where: { phoneNumber: barePhone },
+        });
+      }
+
+      await tx.whatsAppConversation.updateMany({
+        where: { phoneNumber: storedPhone },
+        data: {
+          farmerName: 'Farmer',
+          preferredLocale: 'en',
+          state: 'IDLE',
+          draftCrop: null,
+          draftQtyKg: null,
+          draftReservePrice: null,
+          draftDurationHours: null,
+          draftMediaType: null,
+          draftMediaUrl: null,
+        },
+      });
+
+      await tx.marketListingDraft.updateMany({
+        where: { phoneNumber: storedPhone },
+        data: {
+          farmerName: 'Farmer',
+          location: 'Karnataka',
+          preferredLocale: 'en',
+          step: 'ONBOARD_NAME',
+          cropName: null,
+          quantityKg: null,
+          reservePricePerKg: null,
+          biddingDurationHours: null,
+          mediaUrl: null,
+          mediaMimeType: null,
+          mediaType: null,
+        },
+      });
+    });
+
+    const records = await this.ensureFarmerRecords(storedPhone, 'Farmer');
+
+    let delivery: Record<string, unknown> | null = null;
+    if (params.startOnboarding !== false) {
+      await Promise.all([
+        this.prisma.farmerProfile.update({
+          where: { id: records.farmerProfile.id },
+          data: { onboardingStatus: 'PROFILE_IN_PROGRESS', preferredLocale: 'en' },
+        }),
+        this.prisma.marketListingDraft.update({
+          where: { id: records.draft.id },
+          data: { step: 'ONBOARD_NAME', preferredLocale: 'en' },
+        }),
+      ]);
+
+      const step1 = buildFarmerOnboardStep1NameReply('en', '');
+      delivery = (await this.metaClient.sendAndRecord({
+        toPhone: storedPhone,
+        farmerName: 'Farmer',
+        locale: 'en',
+        text: step1.text,
+        buttons: step1.buttons,
+      })) as Record<string, unknown>;
+    }
+
+    return {
+      phoneNumber: storedPhone,
+      onboardingStatus: params.startOnboarding !== false ? 'PROFILE_IN_PROGRESS' : 'NOT_STARTED',
+      step: 'ONBOARD_NAME',
+      delivery,
+    };
+  }
 }

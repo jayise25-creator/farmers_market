@@ -12,7 +12,7 @@ import {
   UnauthorizedException,
   UseGuards,
 } from '@nestjs/common';
-import { IsIn, IsOptional, IsString, Matches, MaxLength } from 'class-validator';
+import { IsBoolean, IsIn, IsOptional, IsString, Matches, MaxLength } from 'class-validator';
 import { PrismaService } from '../../database/prisma.service';
 import { AuthGuard } from '../auth/auth.guard';
 import { testGeminiConnection } from '../demo/gemini-crop-verifier';
@@ -88,6 +88,16 @@ class ConnectGeminiKeyDto {
   @IsString()
   @MaxLength(300)
   apiKey?: string;
+}
+
+class ResetWhatsAppUserDto {
+  @IsString()
+  @Matches(/^\+?[1-9]\d{7,14}$/)
+  phoneNumber!: string;
+
+  @IsOptional()
+  @IsBoolean()
+  startOnboarding?: boolean;
 }
 
 @Controller()
@@ -295,6 +305,30 @@ export class WhatsAppController {
     return {
       ...result,
       whatsappStatus: this.metaClient.getStatus(),
+    };
+  }
+
+  /**
+   * Resets a WhatsApp farmer to a brand-new user (NOT_STARTED) and optionally
+   * kicks off Step 1/3 first-time onboarding right away.
+   */
+  @Post('whatsapp/reset-user')
+  @HttpCode(HttpStatus.OK)
+  async resetWhatsAppUser(@Body() body: ResetWhatsAppUserDto) {
+    const result = await this.bot.resetFarmerAndStartOnboarding({
+      phoneNumber: body.phoneNumber,
+      startOnboarding: body.startOnboarding,
+    });
+    const convo = await this.prisma.whatsAppConversation.findUnique({
+      where: { phoneNumber: result.phoneNumber },
+      include: { messages: { orderBy: { createdAt: 'desc' }, take: 80 } },
+    });
+    return {
+      ...result,
+      conversation: convo
+        ? { ...convo, messages: [...convo.messages].reverse() }
+        : null,
+      status: this.metaClient.getStatus(),
     };
   }
 }

@@ -92,7 +92,11 @@ export function splitText(text: string, limit = TEXT_LIMIT): string[] {
 
 /** Normalise any phone representation to digits only (Meta "to"/"from" format). */
 export function toWhatsAppDigits(phone: string): string {
-  return phone.replace(/[^\d]/g, '');
+  const digits = phone.replace(/[^\d]/g, '');
+  if (/^[6-9]\d{9}$/.test(digits)) {
+    return `91${digits}`;
+  }
+  return digits;
 }
 
 /** Internal storage format for real WhatsApp users: "+<digits>". */
