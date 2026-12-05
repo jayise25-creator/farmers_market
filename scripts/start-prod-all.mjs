@@ -60,11 +60,11 @@ if (serviceTarget === 'all' || serviceTarget === 'api') {
 
 const children = [];
 
-function startChild(name, command, args) {
+function startChild(name, command, args, extraEnv = {}) {
   console.log(`[start-prod-all] Starting ${name}...`);
   const child = spawn(command, args, {
     cwd: rootDir,
-    env,
+    env: { ...env, ...extraEnv },
     stdio: 'inherit',
     shell: process.platform === 'win32',
   });
@@ -96,24 +96,34 @@ if (serviceTarget === 'buyer-web') {
   startChild(`NestJS API on ${env.API_PORT}`, 'node', ['apps/api/dist/main.js']);
 } else {
   startChild(`NestJS API on ${env.API_PORT}`, 'node', ['apps/api/dist/main.js']);
-  startChild(`Buyer Portal Website on ${env.BUYER_PORT}`, 'npx', [
-    'next',
-    'start',
-    'apps/buyer-web',
-    '-p',
-    env.BUYER_PORT,
-    '-H',
-    '127.0.0.1',
-  ]);
-  startChild(`Admin & Inspector Website on ${env.ADMIN_PORT}`, 'npx', [
-    'next',
-    'start',
-    'apps/admin-web',
-    '-p',
-    env.ADMIN_PORT,
-    '-H',
-    '127.0.0.1',
-  ]);
+  startChild(
+    `Buyer Portal Website on ${env.BUYER_PORT}`,
+    'npx',
+    [
+      'next',
+      'start',
+      'apps/buyer-web',
+      '-p',
+      env.BUYER_PORT,
+      '-H',
+      '127.0.0.1',
+    ],
+    { NEXT_PUBLIC_BASE_PATH: '/buyer-site', PORT: env.BUYER_PORT },
+  );
+  startChild(
+    `Admin & Inspector Website on ${env.ADMIN_PORT}`,
+    'npx',
+    [
+      'next',
+      'start',
+      'apps/admin-web',
+      '-p',
+      env.ADMIN_PORT,
+      '-H',
+      '127.0.0.1',
+    ],
+    { NEXT_PUBLIC_BASE_PATH: '/admin-site', PORT: env.ADMIN_PORT },
+  );
   startChild(`Gateway & Unified Web on ${env.PORT}`, 'npx', [
     'next',
     'start',
