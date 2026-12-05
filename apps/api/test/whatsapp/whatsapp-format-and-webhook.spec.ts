@@ -817,4 +817,120 @@ describe('Meta WhatsApp Cloud API formatting, HMAC signature, and webhook verifi
       fileName: 'WhatsApp Farm & Crops: Tomato',
     });
   });
+
+  it('erases all farmer database records when typing "reset" in WhatsApp chat and restarts Step 1/3', async () => {
+    const mockPrisma: Record<string, unknown> = {
+      $transaction: jest.fn(async (fn: (tx: unknown) => Promise<unknown>) => fn(mockPrisma)),
+      role: { upsert: jest.fn().mockResolvedValue({ id: 'role-f', code: 'FARMER' }) },
+      user: {
+        findMany: jest.fn().mockResolvedValue([{ id: 'u-old-1' }]),
+        findUnique: jest.fn().mockResolvedValue(null),
+        create: jest.fn().mockResolvedValue({
+          id: 'u-fresh-1',
+          phoneNumber: '+918260689877',
+          displayName: 'Farmer',
+        }),
+        deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+      marketListing: {
+        findMany: jest.fn().mockResolvedValue([{ id: 'list-old-1' }]),
+        deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+      marketOrder: { deleteMany: jest.fn().mockResolvedValue({ count: 1 }) },
+      marketBid: { deleteMany: jest.fn().mockResolvedValue({ count: 2 }) },
+      marketBuyerAlias: { deleteMany: jest.fn().mockResolvedValue({ count: 1 }) },
+      aiCropAnalysis: { deleteMany: jest.fn().mockResolvedValue({ count: 1 }) },
+      demoProduceListing: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
+      verificationCase: {
+        findMany: jest.fn().mockResolvedValue([{ id: 'vc-old-1' }]),
+        deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+      verificationAuditEvent: { deleteMany: jest.fn().mockResolvedValue({ count: 1 }) },
+      verificationDocument: { deleteMany: jest.fn().mockResolvedValue({ count: 1 }) },
+      farmerProfile: {
+        findMany: jest.fn().mockResolvedValue([{ id: 'fp-old-1' }]),
+        deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
+        upsert: jest.fn().mockResolvedValue({
+          id: 'fp-fresh-1',
+          userId: 'u-fresh-1',
+          onboardingStatus: 'NOT_STARTED',
+        }),
+        update: jest.fn().mockResolvedValue({
+          id: 'fp-fresh-1',
+          userId: 'u-fresh-1',
+          onboardingStatus: 'PROFILE_IN_PROGRESS',
+        }),
+      },
+      whatsAppConversation: {
+        findMany: jest.fn().mockResolvedValue([{ id: 'convo-old-1' }]),
+        deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
+        upsert: jest.fn().mockResolvedValue({
+          id: 'convo-fresh-1',
+          phoneNumber: '+918260689877',
+          preferredLocale: 'en',
+        }),
+      },
+      whatsAppMessage: {
+        findUnique: jest.fn().mockResolvedValue(null),
+        deleteMany: jest.fn().mockResolvedValue({ count: 5 }),
+      },
+      marketListingDraft: {
+        deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
+        upsert: jest.fn().mockResolvedValue({
+          id: 'draft-fresh-1',
+          phoneNumber: '+918260689877',
+          step: 'ASK_CROP',
+          preferredLocale: 'en',
+        }),
+        update: jest.fn().mockResolvedValue({
+          id: 'draft-fresh-1',
+          phoneNumber: '+918260689877',
+          step: 'ONBOARD_NAME',
+          preferredLocale: 'en',
+        }),
+      },
+      authSession: {
+        findMany: jest.fn().mockResolvedValue([{ id: 'sess-1' }]),
+        deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+      refreshTokenRecord: { deleteMany: jest.fn().mockResolvedValue({ count: 1 }) },
+      userRole: { deleteMany: jest.fn().mockResolvedValue({ count: 1 }) },
+      buyerProfile: { findFirst: jest.fn().mockResolvedValue(null) },
+    };
+
+    const sendAndRecord = jest.fn().mockResolvedValue({ deliveredViaCloudApi: true });
+    const bot = new WhatsAppBotService(
+      mockPrisma as never,
+      {} as never,
+      { sendAndRecord, markInboundReceived: jest.fn() } as never,
+      {} as never,
+    );
+
+    await bot.processInboundMessages([
+      {
+        messageId: 'wamid.master.reset.1',
+        from: '918260689877',
+        profileName: 'Old Name',
+        kind: 'text',
+        text: 'reset',
+      },
+    ]);
+
+    expect((mockPrisma.marketOrder as { deleteMany: jest.Mock }).deleteMany).toHaveBeenCalled();
+    expect((mockPrisma.marketListing as { deleteMany: jest.Mock }).deleteMany).toHaveBeenCalled();
+    expect((mockPrisma.verificationCase as { deleteMany: jest.Mock }).deleteMany).toHaveBeenCalled();
+    expect((mockPrisma.farmerProfile as { deleteMany: jest.Mock }).deleteMany).toHaveBeenCalled();
+    expect((mockPrisma.user as { deleteMany: jest.Mock }).deleteMany).toHaveBeenCalledWith({
+      where: { id: { in: ['u-old-1'] } },
+    });
+    expect(sendAndRecord).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        toPhone: '+918260689877',
+        text: expect.stringContaining('Reset Complete'),
+        buttons: expect.arrayContaining([
+          expect.objectContaining({ action: 'SUPPORT_MENU' }),
+        ]),
+      }),
+    );
+  });
 });

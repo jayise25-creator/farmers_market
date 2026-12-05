@@ -158,6 +158,17 @@ export class WhatsAppBotService {
     const storedPhone = toStoredPhone(digits);
     const displayName = msg.profileName?.trim() || 'Farmer';
 
+    // 0. Master Command: "reset" -> wipe all DB data for this farmer & restart from Step 1/3
+    const rawCommand = (msg.text ?? msg.caption ?? '').trim();
+    if (/^\/?(reset|रीसेट|ರೀಸೆಟ್)$/i.test(rawCommand) && !msg.buttonAction) {
+      await this.resetFarmerAndStartOnboarding({
+        phoneNumber: digits,
+        startOnboarding: true,
+        notifyResetComplete: true,
+      });
+      return;
+    }
+
     const { farmerUser, farmerProfile, convo, draft } = await this.ensureFarmerRecords(
       storedPhone,
       displayName,
@@ -1865,20 +1876,31 @@ export class WhatsAppBotService {
   }
 
   /**
-   * Resets a farmer's WhatsApp identity & onboarding state so they experience
-   * the first-time 3-step onboarding flow again, and optionally immediately sends Step 1/3.
+   * Completely erases all database records belonging to a farmer (listings, bids, orders,
+   * verification cases, drafts, messages, profiles, sessions, and user record), then
+   * re-initialises them as a brand-new user and optionally immediately starts Step 1/3 onboarding.
    */
   async resetFarmerAndStartOnboarding(params: {
     phoneNumber: string;
     startOnboarding?: boolean;
+    notifyResetComplete?: boolean;
   }) {
     const digits = toWhatsAppDigits(params.phoneNumber);
     const storedPhone = toStoredPhone(digits);
-    const barePhone = digits.startsWith('91') && digits.length === 12
-      ? `+${digits.slice(2)}`
-      : null;
+    const barePhone =
+      digits.startsWith('91') && digits.length === 12
+        ? `+${digits.slice(2)}`
+        : null;
+    const spacedPhone =
+      digits.startsWith('91') && digits.length === 12
+        ? `+91 ${digits.slice(2, 7)} ${digits.slice(7)}`
+        : null;
     const phoneVariants = Array.from(
-      new Set([storedPhone, ...(barePhone ? [barePhone] : [])]),
+      new Set([
+        storedPhone,
+        ...(barePhone ? [barePhone] : []),
+        ...(spacedPhone ? [spacedPhone] : []),
+      ]),
     );
 
     await this.prisma.$transaction(async (tx) => {
@@ -1888,93 +1910,278 @@ export class WhatsAppBotService {
       });
       const userIds = users.map((u) => u.id);
 
-      if (userIds.length > 0) {
+      // 1. Delete Marketplace orders, bids, buyer aliases, AI analyses, and listings for this farmer
+      if (tx.marketListing?.findMany) {
+        const listings = await tx.marketListing.findMany({
+          where: {
+            OR: [
+              ...(userIds.length > 0 ? [{ farmerUserId: { in: userIds } }] : []),
+              { farmerPhone: { in: phoneVariants } },
+            ],
+          },
+          select: { id: true },
+        });
+        const listingIds = listings.map((l) => l.id);
+
+        if (tx.marketOrder?.deleteMany) {
+          await tx.marketOrder.deleteMany({
+            where: {
+              OR: [
+                { farmerPhone: { in: phoneVariants } },
+                ...(listingIds.length > 0 ? [{ listingId: { in: listingIds } }] : []),
+              ],
+            },
+          });
+        }
+        if (listingIds.length > 0) {
+          if (tx.marketBid?.deleteMany) {
+            await tx.marketBid.deleteMany({
+              where: { listingId: { in: listingIds } },
+            });
+          }
+          if (tx.marketBuyerAlias?.deleteMany) {
+            await tx.marketBuyerAlias.deleteMany({
+              where: { listingId: { in: listingIds } },
+            });
+          }
+          if (tx.aiCropAnalysis?.deleteMany) {
+            await tx.aiCropAnalysis.deleteMany({
+              where: { listingId: { in: listingIds } },
+            });
+          }
+          if (tx.marketListing?.deleteMany) {
+            await tx.marketListing.deleteMany({
+              where: { id: { in: listingIds } },
+            });
+          }
+        }
+      }
+
+      if (tx.demoProduceListing?.deleteMany) {
+        await tx.demoProduceListing.deleteMany({
+          where: { farmerPhone: { in: phoneVariants } },
+        });
+      }
+
+      // 2. Delete Verification Cases & child verification/media records for this farmer
+      if (userIds.length > 0 && tx.verificationCase?.findMany) {
         const cases = await tx.verificationCase.findMany({
           where: {
-            subjectUserId: { in: userIds },
-            subjectType: VerificationSubjectType.FARMER,
+            OR: [
+              { subjectUserId: { in: userIds } },
+              { submittedByUserId: { in: userIds } },
+            ],
           },
           select: { id: true },
         });
         const caseIds = cases.map((c) => c.id);
 
+        if (tx.verificationReview?.deleteMany) {
+          await tx.verificationReview.deleteMany({
+            where: {
+              OR: [
+                { reviewerUserId: { in: userIds } },
+                ...(caseIds.length > 0 ? [{ verificationCaseId: { in: caseIds } }] : []),
+              ],
+            },
+          });
+        }
         if (caseIds.length > 0) {
+          if (tx.verificationCheck?.deleteMany) {
+            await tx.verificationCheck.deleteMany({
+              where: { verificationCaseId: { in: caseIds } },
+            });
+          }
           await tx.verificationAuditEvent.deleteMany({
             where: { verificationCaseId: { in: caseIds } },
           });
           await tx.verificationDocument.deleteMany({
             where: { verificationCaseId: { in: caseIds } },
           });
+        }
+        if (tx.mediaAsset?.deleteMany) {
+          await tx.mediaAsset.deleteMany({
+            where: {
+              OR: [
+                { ownerUserId: { in: userIds } },
+                ...(caseIds.length > 0 ? [{ verificationCaseId: { in: caseIds } }] : []),
+              ],
+            },
+          });
+        }
+        if (caseIds.length > 0) {
           await tx.verificationCase.deleteMany({
             where: { id: { in: caseIds } },
           });
         }
+      }
 
-        await tx.farmerProfile.updateMany({
-          where: { userId: { in: userIds } },
-          data: {
-            onboardingStatus: 'NOT_STARTED',
-            preferredLocale: 'en',
+      // 3. Delete WhatsApp messages, conversations, and listing drafts
+      if (tx.whatsAppConversation?.findMany) {
+        const convos = await tx.whatsAppConversation.findMany({
+          where: { phoneNumber: { in: phoneVariants } },
+          select: { id: true },
+        });
+        const convoIds = convos.map((c) => c.id);
+        if (convoIds.length > 0 && tx.whatsAppMessage?.deleteMany) {
+          await tx.whatsAppMessage.deleteMany({
+            where: { conversationId: { in: convoIds } },
+          });
+        }
+      }
+      if (tx.marketListingDraft?.deleteMany) {
+        await tx.marketListingDraft.deleteMany({
+          where: {
+            OR: [
+              ...(userIds.length > 0 ? [{ farmerUserId: { in: userIds } }] : []),
+              { phoneNumber: { in: phoneVariants } },
+            ],
           },
         });
-
-        await tx.user.updateMany({
-          where: { id: { in: userIds } },
-          data: { displayName: 'Farmer' },
-        });
       }
-
-      const convos = await tx.whatsAppConversation.findMany({
-        where: { phoneNumber: { in: phoneVariants } },
-        select: { id: true, phoneNumber: true },
-      });
-      const convoIds = convos.map((c) => c.id);
-      if (convoIds.length > 0) {
-        await tx.whatsAppMessage.deleteMany({
-          where: { conversationId: { in: convoIds } },
-        });
-      }
-
-      if (barePhone) {
-        await tx.marketListingDraft.deleteMany({
-          where: { phoneNumber: barePhone },
-        });
+      if (tx.whatsAppConversation?.deleteMany) {
         await tx.whatsAppConversation.deleteMany({
-          where: { phoneNumber: barePhone },
+          where: { phoneNumber: { in: phoneVariants } },
         });
       }
 
-      await tx.whatsAppConversation.updateMany({
-        where: { phoneNumber: storedPhone },
-        data: {
-          farmerName: 'Farmer',
-          preferredLocale: 'en',
-          state: 'IDLE',
-          draftCrop: null,
-          draftQtyKg: null,
-          draftReservePrice: null,
-          draftDurationHours: null,
-          draftMediaType: null,
-          draftMediaUrl: null,
-        },
-      });
+      // 4. Delete farm/produce domain hierarchy, auth sessions, roles, and User row
+      if (userIds.length > 0) {
+        if (tx.farmerProfile?.findMany) {
+          const fps = await tx.farmerProfile.findMany({
+            where: { userId: { in: userIds } },
+            select: { id: true },
+          });
+          const fpIds = fps.map((fp) => fp.id);
+          if (fpIds.length > 0) {
+            if (tx.listing?.findMany) {
+              const coreListings = await tx.listing.findMany({
+                where: { farmerProfileId: { in: fpIds } },
+                select: { id: true },
+              });
+              const coreListingIds = coreListings.map((l) => l.id);
+              if (coreListingIds.length > 0 && tx.listingReserveTerms?.deleteMany) {
+                await tx.listingReserveTerms.deleteMany({
+                  where: { listingId: { in: coreListingIds } },
+                });
+              }
+              if (tx.listing?.deleteMany) {
+                await tx.listing.deleteMany({
+                  where: { farmerProfileId: { in: fpIds } },
+                });
+              }
+            }
+            if (tx.produceLot?.deleteMany) {
+              await tx.produceLot.deleteMany({
+                where: { farmerProfileId: { in: fpIds } },
+              });
+            }
+            if (tx.farm?.findMany) {
+              const farms = await tx.farm.findMany({
+                where: { farmerProfileId: { in: fpIds } },
+                select: { id: true },
+              });
+              const farmIds = farms.map((f) => f.id);
+              if (farmIds.length > 0 && tx.farmAddress?.deleteMany) {
+                await tx.farmAddress.deleteMany({
+                  where: { farmId: { in: farmIds } },
+                });
+              }
+              if (tx.farm?.deleteMany) {
+                await tx.farm.deleteMany({
+                  where: { farmerProfileId: { in: fpIds } },
+                });
+              }
+            }
+          }
+          if (tx.farmerProfile?.deleteMany) {
+            await tx.farmerProfile.deleteMany({
+              where: { userId: { in: userIds } },
+            });
+          } else if (tx.farmerProfile?.updateMany) {
+            await tx.farmerProfile.updateMany({
+              where: { userId: { in: userIds } },
+              data: { onboardingStatus: 'NOT_STARTED', preferredLocale: 'en' },
+            });
+          }
+        }
 
-      await tx.marketListingDraft.updateMany({
-        where: { phoneNumber: storedPhone },
-        data: {
-          farmerName: 'Farmer',
-          location: 'Karnataka',
-          preferredLocale: 'en',
-          step: 'ONBOARD_NAME',
-          cropName: null,
-          quantityKg: null,
-          reservePricePerKg: null,
-          biddingDurationHours: null,
-          mediaUrl: null,
-          mediaMimeType: null,
-          mediaType: null,
-        },
-      });
+        if (tx.authSession?.findMany) {
+          const sessions = await tx.authSession.findMany({
+            where: { userId: { in: userIds } },
+            select: { id: true },
+          });
+          const sessionIds = sessions.map((s) => s.id);
+          if (sessionIds.length > 0 && tx.refreshTokenRecord?.deleteMany) {
+            await tx.refreshTokenRecord.deleteMany({
+              where: { sessionId: { in: sessionIds } },
+            });
+          }
+          if (tx.authSession?.deleteMany) {
+            await tx.authSession.deleteMany({
+              where: { userId: { in: userIds } },
+            });
+          }
+        }
+        if (tx.otpChallenge?.deleteMany) {
+          await tx.otpChallenge.deleteMany({
+            where: { userId: { in: userIds } },
+          });
+        }
+        if (tx.notification?.deleteMany) {
+          await tx.notification.deleteMany({
+            where: { userId: { in: userIds } },
+          });
+        }
+        if (tx.consentRecord?.deleteMany) {
+          await tx.consentRecord.deleteMany({
+            where: { userId: { in: userIds } },
+          });
+        }
+        if (tx.auditLog?.deleteMany) {
+          await tx.auditLog.deleteMany({
+            where: { actorUserId: { in: userIds } },
+          });
+        }
+        if (tx.organisationInvitation?.deleteMany) {
+          await tx.organisationInvitation.deleteMany({
+            where: {
+              OR: [
+                { createdByUserId: { in: userIds } },
+                { acceptedByUserId: { in: userIds } },
+              ],
+            },
+          });
+        }
+        if (tx.organisationMember?.deleteMany) {
+          await tx.organisationMember.deleteMany({
+            where: { userId: { in: userIds } },
+          });
+        }
+        if (tx.userRole?.deleteMany) {
+          await tx.userRole.deleteMany({
+            where: { userId: { in: userIds } },
+          });
+        }
+
+        const hasBuyerProfile = tx.buyerProfile?.findFirst
+          ? await tx.buyerProfile.findFirst({
+              where: { userId: { in: userIds } },
+              select: { id: true },
+            })
+          : null;
+
+        if (!hasBuyerProfile && tx.user?.deleteMany) {
+          await tx.user.deleteMany({
+            where: { id: { in: userIds } },
+          });
+        } else if (tx.user?.updateMany) {
+          await tx.user.updateMany({
+            where: { id: { in: userIds } },
+            data: { displayName: 'Farmer' },
+          });
+        }
+      }
     });
 
     const records = await this.ensureFarmerRecords(storedPhone, 'Farmer');
@@ -1993,12 +2200,15 @@ export class WhatsAppBotService {
       ]);
 
       const step1 = buildFarmerOnboardStep1NameReply('en', '');
+      const prefix = params.notifyResetComplete
+        ? '🔄 *Reset Complete!* All your previous records have been erased cleanly from our database. Starting fresh from Step 1:\n\n'
+        : '';
       delivery = (await this.metaClient.sendAndRecord({
         toPhone: storedPhone,
         farmerName: 'Farmer',
         locale: 'en',
-        text: step1.text,
-        buttons: step1.buttons,
+        text: `${prefix}${step1.text}`,
+        buttons: withCustomerSupportButton(step1.buttons, 'en'),
       })) as Record<string, unknown>;
     }
 
