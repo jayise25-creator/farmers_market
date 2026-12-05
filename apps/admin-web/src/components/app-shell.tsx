@@ -2,32 +2,34 @@
 
 import * as React from 'react';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import {
   FileCheck2,
   LayoutDashboard,
   LogIn,
+  LogOut,
   MessageSquare,
   ShieldCheck,
   SlidersHorizontal,
   Sprout,
 } from 'lucide-react';
+import { logout } from '@/lib/api/auth';
 import { ensureDemoSession } from '@/lib/api/demo';
 import { clearStoredTokens, getStoredTokens } from '@/lib/api/token-storage';
 import { LocaleSwitcher, useLocale } from '@/lib/i18n/locale-context';
 import type { SupportedLocale } from '@/lib/i18n/locales';
 
-function AdminSessionBar() {
+function AdminSessionBar({
+  hasSession,
+  onSignOut,
+}: {
+  hasSession: boolean;
+  onSignOut: () => Promise<void>;
+}) {
+  const router = useRouter();
+  const pathname = usePathname();
   const isDemoEnabled = process.env.NEXT_PUBLIC_DEMO_MODE !== 'false';
-  const [hasSession, setHasSession] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
-
-  React.useEffect(() => {
-    setHasSession(Boolean(getStoredTokens()));
-    const sync = () => setHasSession(Boolean(getStoredTokens()));
-    window.addEventListener('fm-demo-persona-changed', sync);
-    return () => window.removeEventListener('fm-demo-persona-changed', sync);
-  }, []);
 
   if (!isDemoEnabled) return null;
 
@@ -35,17 +37,15 @@ function AdminSessionBar() {
     setBusy(true);
     try {
       await ensureDemoSession('VERIFICATION_OFFICER', true);
-      setHasSession(true);
-      window.location.reload();
+      window.dispatchEvent(new Event('fm-demo-persona-changed'));
+      if (pathname === '/login') {
+        router.push('/');
+      } else {
+        window.location.reload();
+      }
     } finally {
       setBusy(false);
     }
-  }
-
-  function handleClear() {
-    clearStoredTokens();
-    setHasSession(false);
-    window.location.reload();
   }
 
   return (
@@ -70,7 +70,7 @@ function AdminSessionBar() {
           {hasSession ? (
             <button
               type="button"
-              onClick={handleClear}
+              onClick={() => void onSignOut()}
               className="rounded border border-white/30 px-2 py-1 text-[11px] text-emerald-50 hover:bg-white/10"
             >
               Sign Out
@@ -94,8 +94,36 @@ export function AppShell({
   wide?: boolean;
 }) {
   const pathname = usePathname();
+  const router = useRouter();
   const { messages } = useLocale();
   const containerWidth = wide ? 'max-w-7xl' : 'max-w-5xl';
+
+  const [hasSession, setHasSession] = React.useState(false);
+
+  React.useEffect(() => {
+    const sync = () => setHasSession(Boolean(getStoredTokens()));
+    sync();
+    window.addEventListener('fm-demo-persona-changed', sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener('fm-demo-persona-changed', sync);
+      window.removeEventListener('storage', sync);
+    };
+  }, [pathname]);
+
+  async function handleSignOut() {
+    await logout().catch(() => {
+      clearStoredTokens();
+    });
+    try {
+      window.localStorage.removeItem('fm_demo_active_persona');
+      window.dispatchEvent(new Event('fm-demo-persona-changed'));
+    } catch {
+      // Ignore storage errors
+    }
+    setHasSession(false);
+    router.replace('/login');
+  }
 
   const navItems = [
     { href: '/', label: 'Dashboard', icon: <LayoutDashboard className="h-3.5 w-3.5" /> },
@@ -114,7 +142,7 @@ export function AppShell({
         Skip to main content
       </a>
 
-      <AdminSessionBar />
+      <AdminSessionBar hasSession={hasSession} onSignOut={handleSignOut} />
 
       <header className="sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--card)]/95 backdrop-blur-xs">
         <div className={`mx-auto flex ${containerWidth} items-center justify-between gap-3 px-4 py-3 sm:px-6`}>
@@ -151,13 +179,24 @@ export function AppShell({
                   </Link>
                 );
               })}
-              <Link
-                href="/login"
-                className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] px-2.5 py-1 text-xs font-semibold text-[var(--primary)] hover:bg-[var(--muted)]"
-              >
-                <LogIn className="h-3.5 w-3.5" />
-                Sign In
-              </Link>
+              {hasSession ? (
+                <button
+                  type="button"
+                  onClick={() => void handleSignOut()}
+                  className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] px-2.5 py-1 text-xs font-semibold text-[var(--foreground)] hover:bg-[var(--muted)]"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  Sign Out
+                </button>
+              ) : (
+                <Link
+                  href="/login"
+                  className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] px-2.5 py-1 text-xs font-semibold text-[var(--primary)] hover:bg-[var(--muted)]"
+                >
+                  <LogIn className="h-3.5 w-3.5" />
+                  Sign In
+                </Link>
+              )}
             </nav>
             <LocaleSwitcher onLocaleSync={onLocaleSync} />
             {rightSlot}

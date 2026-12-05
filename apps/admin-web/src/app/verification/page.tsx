@@ -2,6 +2,7 @@
 
 import * as React from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import {
   AlertCircle,
   CheckCircle2,
@@ -29,12 +30,9 @@ import { Select } from '@/components/ui/select';
 import { Separator } from '@/components/ui/separator';
 import { Skeleton } from '@/components/ui/skeleton';
 import { ApiClientError } from '@/lib/api/client';
-import {
-  ensureDemoSession,
-  getDemoVerificationCases,
-} from '@/lib/api/demo';
+import { getDemoVerificationCases } from '@/lib/api/demo';
 import { decideInspectorKycCase } from '@/lib/api/marketplace';
-import { getStoredTokens } from '@/lib/api/token-storage';
+import { clearStoredTokens, getStoredTokens } from '@/lib/api/token-storage';
 import type {
   VerificationCaseDetail,
   VerificationCasesListResponse,
@@ -51,6 +49,7 @@ import {
 } from '@/lib/verification-ui';
 
 export default function VerificationOfficerDashboardPage() {
+  const router = useRouter();
   const [queue, setQueue] = React.useState<VerificationCasesListResponse>({
     items: [],
     summary: {
@@ -81,6 +80,10 @@ export default function VerificationOfficerDashboardPage() {
       if (showRefreshSpinner) setRefreshing(true);
       setError(null);
       try {
+        if (!getStoredTokens()) {
+          router.replace('/login');
+          return;
+        }
         const res = await getDemoVerificationCases({
           status: nextStatus,
           subjectType: nextSubject,
@@ -97,6 +100,11 @@ export default function VerificationOfficerDashboardPage() {
           setNotes(matched.officerNotes ?? matched.reviewNotes ?? '');
         }
       } catch (err) {
+        if (err instanceof ApiClientError && (err.status === 401 || err.status === 403)) {
+          clearStoredTokens();
+          router.replace('/login');
+          return;
+        }
         setError(
           err instanceof ApiClientError ? err.message : 'Unable to load verification queue.',
         );
@@ -105,7 +113,7 @@ export default function VerificationOfficerDashboardPage() {
         setRefreshing(false);
       }
     },
-    [selectedCase],
+    [selectedCase, router],
   );
 
   React.useEffect(() => {
@@ -136,7 +144,8 @@ export default function VerificationOfficerDashboardPage() {
 
     try {
       if (!getStoredTokens()) {
-        await ensureDemoSession('VERIFICATION_OFFICER');
+        router.replace('/login');
+        return;
       }
       const updated = await decideInspectorKycCase(selectedCase.id, {
         decision,

@@ -1,6 +1,7 @@
 'use client';
 
 import * as React from 'react';
+import { useRouter } from 'next/navigation';
 import {
   MessageSquare,
   PhoneCall,
@@ -24,8 +25,7 @@ import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Textarea } from '@/components/ui/textarea';
 import { ApiClientError } from '@/lib/api/client';
-import { ensureDemoSession } from '@/lib/api/demo';
-import { getStoredTokens } from '@/lib/api/token-storage';
+import { clearStoredTokens, getStoredTokens } from '@/lib/api/token-storage';
 import {
   type AdminChatThread,
   getAdminChats,
@@ -34,6 +34,7 @@ import {
 } from '@/lib/admin-api';
 
 export default function AdminAllChatsPage() {
+  const router = useRouter();
   const [chats, setChats] = React.useState<AdminChatThread[]>([]);
   const [selectedPhone, setSelectedPhone] = React.useState<string | null>(null);
   const [search, setSearch] = React.useState('');
@@ -49,7 +50,8 @@ export default function AdminAllChatsPage() {
     setError(null);
     try {
       if (!getStoredTokens()) {
-        await ensureDemoSession('VERIFICATION_OFFICER');
+        router.replace('/login');
+        return;
       }
       const res = await getAdminChats({
         search: search.trim() || undefined,
@@ -68,13 +70,18 @@ export default function AdminAllChatsPage() {
         return res.chats[0]?.phoneNumber ?? null;
       });
     } catch (err) {
+      if (err instanceof ApiClientError && (err.status === 401 || err.status === 403)) {
+        clearStoredTokens();
+        router.replace('/login');
+        return;
+      }
       setError(
         err instanceof ApiClientError ? err.message : 'Unable to load WhatsApp chats.',
       );
     } finally {
       setLoading(false);
     }
-  }, [search, filter]);
+  }, [search, filter, router]);
 
   React.useEffect(() => {
     void loadChats();

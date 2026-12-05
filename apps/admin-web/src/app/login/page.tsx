@@ -51,6 +51,7 @@ export default function AdminLoginPage() {
     setError(null);
     try {
       await ensureDemoSession('VERIFICATION_OFFICER', true);
+      window.dispatchEvent(new Event('fm-demo-persona-changed'));
       router.push('/');
     } catch (err) {
       setError(
@@ -128,6 +129,7 @@ export default function AdminLoginPage() {
           displayName: displayName.trim() || undefined,
         });
       }
+      window.dispatchEvent(new Event('fm-demo-persona-changed'));
       router.push('/');
     } catch (err) {
       setError(err instanceof ApiClientError ? err.message : 'Invalid or expired OTP.');

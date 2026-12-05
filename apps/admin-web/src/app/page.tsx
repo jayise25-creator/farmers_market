@@ -2,6 +2,7 @@
 
 import * as React from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import {
   Activity,
   ArrowRight,
@@ -30,8 +31,7 @@ import {
 } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { ApiClientError } from '@/lib/api/client';
-import { ensureDemoSession } from '@/lib/api/demo';
-import { getStoredTokens } from '@/lib/api/token-storage';
+import { clearStoredTokens, getStoredTokens } from '@/lib/api/token-storage';
 import {
   type AdminChatsResponse,
   type AdminOverviewResponse,
@@ -40,6 +40,7 @@ import {
 } from '@/lib/admin-api';
 
 export default function AdminDashboardPage() {
+  const router = useRouter();
   const [overview, setOverview] = React.useState<AdminOverviewResponse | null>(null);
   const [chatsData, setChatsData] = React.useState<AdminChatsResponse | null>(null);
   const [loading, setLoading] = React.useState(true);
@@ -51,7 +52,8 @@ export default function AdminDashboardPage() {
     setError(null);
     try {
       if (!getStoredTokens()) {
-        await ensureDemoSession('VERIFICATION_OFFICER');
+        router.replace('/login');
+        return;
       }
       const [ov, ch] = await Promise.all([
         getAdminOverview(),
@@ -60,6 +62,11 @@ export default function AdminDashboardPage() {
       setOverview(ov);
       setChatsData(ch);
     } catch (err) {
+      if (err instanceof ApiClientError && (err.status === 401 || err.status === 403)) {
+        clearStoredTokens();
+        router.replace('/login');
+        return;
+      }
       setError(
         err instanceof ApiClientError
           ? err.message
@@ -69,7 +76,7 @@ export default function AdminDashboardPage() {
       setLoading(false);
       setRefreshing(false);
     }
-  }, []);
+  }, [router]);
 
   React.useEffect(() => {
     void loadDashboard(false);

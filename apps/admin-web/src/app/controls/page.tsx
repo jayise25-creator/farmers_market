@@ -1,6 +1,7 @@
 'use client';
 
 import * as React from 'react';
+import { useRouter } from 'next/navigation';
 import {
   AlertTriangle,
   Building2,
@@ -25,8 +26,7 @@ import {
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { ApiClientError } from '@/lib/api/client';
-import { ensureDemoSession } from '@/lib/api/demo';
-import { getStoredTokens } from '@/lib/api/token-storage';
+import { clearStoredTokens, getStoredTokens } from '@/lib/api/token-storage';
 import {
   type AdminOverviewResponse,
   getAdminOverview,
@@ -37,6 +37,7 @@ import {
 } from '@/lib/admin-api';
 
 export default function AdminControlsPage() {
+  const router = useRouter();
   const [overview, setOverview] = React.useState<AdminOverviewResponse | null>(null);
   const [tab, setTab] = React.useState<'USERS' | 'LISTINGS' | 'ORDERS'>('USERS');
   const [userSearch, setUserSearch] = React.useState('');
@@ -49,11 +50,17 @@ export default function AdminControlsPage() {
     setError(null);
     try {
       if (!getStoredTokens()) {
-        await ensureDemoSession('VERIFICATION_OFFICER');
+        router.replace('/login');
+        return;
       }
       const data = await getAdminOverview();
       setOverview(data);
     } catch (err) {
+      if (err instanceof ApiClientError && (err.status === 401 || err.status === 403)) {
+        clearStoredTokens();
+        router.replace('/login');
+        return;
+      }
       setError(
         err instanceof ApiClientError
           ? err.message
@@ -62,7 +69,7 @@ export default function AdminControlsPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [router]);
 
   React.useEffect(() => {
     void loadOverview();

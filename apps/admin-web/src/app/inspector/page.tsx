@@ -1,6 +1,7 @@
 'use client';
 
 import * as React from 'react';
+import { useRouter } from 'next/navigation';
 import {
   Camera,
   CheckCircle2,
@@ -31,7 +32,7 @@ import { Select } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Textarea } from '@/components/ui/textarea';
 import { ApiClientError } from '@/lib/api/client';
-import { ensureDemoSession } from '@/lib/api/demo';
+import { clearStoredTokens, getStoredTokens } from '@/lib/api/token-storage';
 import {
   decideInspectorKycCase,
   getInspectorQueue,
@@ -43,11 +44,11 @@ import {
   simulateRealWhatsAppInbound,
   type WhatsAppLogMessage,
 } from '@/lib/api/marketplace';
-import { getStoredTokens } from '@/lib/api/token-storage';
 
 type InspectorTab = 'CROP_QUEUE' | 'KYC_QUEUE' | 'WHATSAPP_LIVE';
 
 export default function InspectorAndCoordinatorPage() {
+  const router = useRouter();
   const [activeTab, setActiveTab] = React.useState<InspectorTab>('CROP_QUEUE');
   const [data, setData] = React.useState<InspectorQueueResponse | null>(null);
   const [conversations, setConversations] = React.useState<
@@ -88,7 +89,8 @@ export default function InspectorAndCoordinatorPage() {
     setError(null);
     try {
       if (!getStoredTokens()) {
-        await ensureDemoSession('VERIFICATION_OFFICER');
+        router.replace('/login');
+        return;
       }
       const [queueRes, convosRes] = await Promise.all([
         getInspectorQueue(),
@@ -110,6 +112,11 @@ export default function InspectorAndCoordinatorPage() {
         return next;
       });
     } catch (err) {
+      if (err instanceof ApiClientError && (err.status === 401 || err.status === 403)) {
+        clearStoredTokens();
+        router.replace('/login');
+        return;
+      }
       setError(
         err instanceof ApiClientError
           ? err.message
@@ -118,7 +125,7 @@ export default function InspectorAndCoordinatorPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [router]);
 
   React.useEffect(() => {
     void loadAll();
