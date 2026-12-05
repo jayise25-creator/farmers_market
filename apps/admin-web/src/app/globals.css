@@ -1,0 +1,102 @@
+@import "tailwindcss";
+@source "../../../web/src";
+
+:root {
+  /* Earth / Agri Brand & Surface Tokens */
+  --background: #f8f7f3;
+  --foreground: #17211a;
+  --card: #ffffff;
+  --card-foreground: #17211a;
+  --popover: #ffffff;
+  --popover-foreground: #17211a;
+
+  /* Primary: Deep Harvest Green (WCAG AA+ on white) */
+  --primary: #1f5e3b;
+  --primary-foreground: #ffffff;
+
+  /* Secondary: Warm Loam / Oat */
+  --secondary: #ede9df;
+  --secondary-foreground: #223026;
+
+  /* Muted & Borders */
+  --muted: #f0ede5;
+  --muted-foreground: #4c5b50;
+  --accent: #e3ece5;
+  --accent-foreground: #184a2e;
+  --border: #d7d2c6;
+  --input: #cfc9bb;
+  --ring: #1f5e3b;
+  --destructive: #b42318;
+  --destructive-foreground: #ffffff;
+
+  /* Semantic Onboarding & Verification Status Tokens */
+  --status-not-started-bg: #eef0ee;
+  --status-not-started-fg: #3b473f;
+  --status-not-started-border: #cfd5d1;
+
+  --status-draft-bg: #fef4e6;
+  --status-draft-fg: #8a4b08;
+  --status-draft-border: #f2cf9b;
+
+  --status-submitted-bg: #e7f3ec;
+  --status-submitted-fg: #185735;
+  --status-submitted-border: #9fd0b4;
+
+  --status-pending-verification-bg: #e8f1fa;
+  --status-pending-verification-fg: #184e87;
+  --status-pending-verification-border: #a9caec;
+
+  --status-verified-bg: #e3f5ea;
+  --status-verified-fg: #14532d;
+  --status-verified-border: #86efac;
+
+  --status-rejected-bg: #fdeceb;
+  --status-rejected-fg: #991b1b;
+  --status-rejected-border: #f5b5b0;
+
+  --radius: 0.625rem;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+
+  html {
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background-color: var(--background);
+    color: var(--foreground);
+  }
+
+  body {
+    min-height: 100vh;
+    background-color: var(--background);
+    color: var(--foreground);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+}

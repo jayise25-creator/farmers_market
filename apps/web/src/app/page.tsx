@@ -40,8 +40,18 @@ export default function HomePage() {
             </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-wrap gap-3">
+            <a href="/buyer-site">
+              <Button size="lg">Open Buyer-Only Website</Button>
+            </a>
+            <a href="/admin-site">
+              <Button variant="secondary" size="lg">
+                Open Admin &amp; Inspector Website
+              </Button>
+            </a>
             <Link href="/login">
-              <Button size="lg">Sign In / Register (Farmer · Buyer · Inspector)</Button>
+              <Button variant="outline" size="lg">
+                Sign In / Register (Farmer · Buyer · Inspector)
+              </Button>
             </Link>
             <Link href="/farmer">
               <Button variant="outline" size="lg">
@@ -54,7 +64,7 @@ export default function HomePage() {
               </Button>
             </Link>
             <Link href="/inspector">
-              <Button variant="secondary" size="lg">
+              <Button variant="outline" size="lg">
                 Human Inspector &amp; WhatsApp Setup
               </Button>
             </Link>
