@@ -80,6 +80,19 @@ export class AdminControlController {
   async getOverview(@Req() request: AuthRequest) {
     this.assertOperatorOrAdmin(request);
 
+    if (typeof this.prisma.marketListing?.updateMany === 'function') {
+      await this.prisma.marketListing.updateMany({
+        where: {
+          status: MarketListingStatus.LIVE_FOR_BIDS,
+          biddingEndsAt: { lte: new Date() },
+        },
+        data: {
+          status: MarketListingStatus.EXPIRED,
+          closedReason: 'BIDDING_WINDOW_EXPIRED',
+        },
+      });
+    }
+
     const [
       totalUsers,
       activeFarmers,

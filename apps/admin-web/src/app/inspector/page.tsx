@@ -34,7 +34,7 @@ import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Textarea } from '@/components/ui/textarea';
-import { ApiClientError } from '@/lib/api/client';
+import { ApiClientError, getApiBaseUrl } from '@/lib/api/client';
 import { clearStoredTokens, getStoredTokens } from '@/lib/api/token-storage';
 import {
   decideInspectorKycCase,
@@ -387,9 +387,13 @@ export default function InspectorAndCoordinatorPage() {
                       ) : (
                         /* eslint-disable-next-line @next/next/no-img-element */
                         <img
-                          src={lot.mediaUrl}
+                          src={
+                            lot.mediaUrl?.startsWith('/api/v1/')
+                              ? `${getApiBaseUrl()}${lot.mediaUrl.slice('/api/v1'.length)}`
+                              : lot.mediaUrl
+                          }
                           alt={lot.cropName}
-                          className="max-h-60 w-full rounded-lg border border-zinc-300 bg-white object-contain"
+                          className="max-h-60 w-full rounded-lg border border-zinc-300 bg-white object-cover"
                         />
                       )}
                     </div>

@@ -145,7 +145,24 @@ export class MarketplaceService {
     );
   }
 
+  async expireOverdueListings(now = new Date()): Promise<void> {
+    if (typeof this.prisma.marketListing?.updateMany !== 'function') {
+      return;
+    }
+    await this.prisma.marketListing.updateMany({
+      where: {
+        status: MarketListingStatus.LIVE_FOR_BIDS,
+        biddingEndsAt: { lte: now },
+      },
+      data: {
+        status: MarketListingStatus.EXPIRED,
+        closedReason: 'BIDDING_WINDOW_EXPIRED',
+      },
+    });
+  }
+
   async getFarmerDashboard(userId: string) {
+    await this.expireOverdueListings();
     const user = await this.prisma.user.findUniqueOrThrow({
       where: { id: userId },
       include: { farmerProfile: true },
@@ -568,9 +585,13 @@ export class MarketplaceService {
   // =========================================================================
 
   async listLiveBuyerLots(filters?: { crop?: string; grade?: string }) {
+    const now = new Date();
+    await this.expireOverdueListings(now);
+
     const lots = await this.prisma.marketListing.findMany({
       where: {
         status: MarketListingStatus.LIVE_FOR_BIDS,
+        OR: [{ biddingEndsAt: null }, { biddingEndsAt: { gt: now } }],
         ...(filters?.crop
           ? { cropName: { contains: filters.crop, mode: 'insensitive' } }
           : {}),
@@ -579,7 +600,7 @@ export class MarketplaceService {
           : {}),
       },
       include: { bids: true },
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ biddingEndsAt: 'asc' }, { createdAt: 'desc' }],
     });
 
     return lots.map((lot) => {
@@ -612,6 +633,7 @@ export class MarketplaceService {
   }
 
   async getBuyerActivity(buyerUserId: string) {
+    await this.expireOverdueListings();
     const [user, myBids, myOrders] = await Promise.all([
       this.prisma.user.findUniqueOrThrow({
         where: { id: buyerUserId },
@@ -664,6 +686,12 @@ export class MarketplaceService {
       include: { bids: true, aliases: true },
     });
     if (!listing) throw new NotFoundException('Produce lot not found.');
+    if (listing.biddingEndsAt && listing.biddingEndsAt.getTime() <= Date.now()) {
+      await this.expireOverdueListings();
+      throw new BadRequestException(
+        'Bidding window has closed for this harvest lot.',
+      );
+    }
     if (listing.status !== MarketListingStatus.LIVE_FOR_BIDS) {
       throw new BadRequestException('This produce lot is not currently open for bidding.');
     }

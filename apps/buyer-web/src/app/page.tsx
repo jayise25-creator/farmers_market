@@ -37,7 +37,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
-import { ApiClientError } from '@/lib/api/client';
+import { ApiClientError, getApiBaseUrl } from '@/lib/api/client';
 import {
   type BuyerActivityResponse,
   type BuyerLiveLot,
@@ -48,6 +48,60 @@ import {
 } from '@/lib/api/marketplace';
 import { clearStoredTokens, getStoredTokens } from '@/lib/api/token-storage';
 
+function resolveMediaUrl(url: string | null | undefined, apiBase: string): string {
+  if (!url) return '';
+  if (url.startsWith('/api/v1/')) {
+    return `${apiBase}${url.slice('/api/v1'.length)}`;
+  }
+  return url;
+}
+
+function formatBidCountdown(
+  biddingEndsAt: string | null | undefined,
+  durationHours: number,
+  nowMs: number,
+): { label: string; closesAtLabel: string | null; urgent: boolean; expired: boolean } {
+  if (!biddingEndsAt) {
+    return {
+      label: `${durationHours}h Bidding Window`,
+      closesAtLabel: null,
+      urgent: false,
+      expired: false,
+    };
+  }
+  const endMs = Date.parse(biddingEndsAt);
+  if (!Number.isFinite(endMs)) {
+    return {
+      label: `${durationHours}h Bidding Window`,
+      closesAtLabel: null,
+      urgent: false,
+      expired: false,
+    };
+  }
+  const diffMs = endMs - nowMs;
+  if (diffMs <= 0) {
+    return {
+      label: 'Expired',
+      closesAtLabel: null,
+      urgent: true,
+      expired: true,
+    };
+  }
+  const totalMinutes = Math.max(1, Math.floor(diffMs / 60000));
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  const closesAtLabel = new Date(endMs).toLocaleTimeString([], {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+  return {
+    label: hours > 0 ? `Closes in ${hours}h ${minutes}m` : `Closes in ${minutes}m`,
+    closesAtLabel,
+    urgent: diffMs < 2 * 60 * 60 * 1000,
+    expired: false,
+  };
+}
+
 export default function BuyerMarketplacePage() {
   const [lots, setLots] = React.useState<BuyerLiveLot[]>([]);
   const [activity, setActivity] = React.useState<BuyerActivityResponse | null>(null);
@@ -56,6 +110,8 @@ export default function BuyerMarketplacePage() {
   const [busyLotId, setBusyLotId] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [notice, setNotice] = React.useState<string | null>(null);
+  const [nowMs, setNowMs] = React.useState(() => Date.now());
+  const [apiBase, setApiBase] = React.useState('/api/v1');
 
   const [cropFilter, setCropFilter] = React.useState('');
   const [gradeFilter, setGradeFilter] = React.useState('');
@@ -118,6 +174,10 @@ export default function BuyerMarketplacePage() {
   );
 
   React.useEffect(() => {
+    setApiBase(getApiBaseUrl());
+  }, []);
+
+  React.useEffect(() => {
     void loadData(false);
     const onPersonaChanged = () => {
       void loadData(false);
@@ -128,11 +188,34 @@ export default function BuyerMarketplacePage() {
     };
   }, [loadData]);
 
+  React.useEffect(() => {
+    const timer = setInterval(() => {
+      const nextNow = Date.now();
+      setNowMs(nextNow);
+      if (
+        lots.some(
+          (l) => l.biddingEndsAt && Date.parse(l.biddingEndsAt) <= nextNow,
+        )
+      ) {
+        void loadData(false);
+      }
+    }, 15000);
+    return () => clearInterval(timer);
+  }, [lots, loadData]);
+
+  const activeLots = React.useMemo(
+    () =>
+      lots.filter(
+        (lot) => !lot.biddingEndsAt || Date.parse(lot.biddingEndsAt) > nowMs,
+      ),
+    [lots, nowMs],
+  );
+
   const isSignedIn = Boolean(activity);
   const onboardingComplete = activity?.buyer.onboardingStatus === 'SUBMITTED';
   const isKycVerified = activity?.buyer.eligibilityStatus === 'ELIGIBLE';
 
-  const totalOpenKg = lots.reduce((sum, lot) => sum + lot.quantityKg, 0);
+  const totalOpenKg = activeLots.reduce((sum, lot) => sum + lot.quantityKg, 0);
 
   async function handleBidSubmit(lot: BuyerLiveLot) {
     if (!getStoredTokens() || !activity) {
@@ -415,7 +498,7 @@ export default function BuyerMarketplacePage() {
                 <span className="text-[10px] uppercase tracking-wider text-[var(--muted-foreground)]">
                   Live Lots
                 </span>
-                <p className="text-lg font-bold text-[var(--foreground)]">{lots.length}</p>
+                <p className="text-lg font-bold text-[var(--foreground)]">{activeLots.length}</p>
               </div>
               <div className="rounded-lg border border-[var(--border)] bg-[var(--muted)]/40 px-3 py-2">
                 <span className="text-[10px] uppercase tracking-wider text-[var(--muted-foreground)]">
@@ -498,7 +581,7 @@ export default function BuyerMarketplacePage() {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="flex items-center gap-2 text-base font-semibold">
                   <Sprout className="h-4 w-4 text-[var(--primary)]" />
-                  Current Harvest Listings ({lots.length})
+                  Current Harvest Listings ({activeLots.length})
                 </h2>
                 <span className="text-xs text-[var(--muted-foreground)]">
                   {isKycVerified
@@ -507,14 +590,14 @@ export default function BuyerMarketplacePage() {
                 </span>
               </div>
 
-              {lots.length === 0 ? (
+              {activeLots.length === 0 ? (
                 <Card>
                   <CardContent className="py-12 text-center text-sm text-[var(--muted-foreground)]">
                     No active harvest lots match your current filter. Try clearing the search filter or refreshing shortly.
                   </CardContent>
                 </Card>
               ) : (
-                lots.map((lot) => {
+                activeLots.map((lot) => {
                   const rawBid = bidAmounts[lot.id] ?? '';
                   const numericBid = Number.parseInt(rawBid, 10);
                   const isValid = Number.isFinite(numericBid) && numericBid > 0;
@@ -524,6 +607,12 @@ export default function BuyerMarketplacePage() {
                   const fee = Math.round(gross * 0.015);
                   const transportTotal = isValid ? lot.quantityKg * transportPerKg : 0;
                   const netFarmer = gross - fee - transportTotal;
+                  const timerMeta = formatBidCountdown(
+                    lot.biddingEndsAt,
+                    lot.biddingDurationHours,
+                    nowMs,
+                  );
+                  const mediaSrc = resolveMediaUrl(lot.mediaUrl, apiBase);
 
                   return (
                     <Card
@@ -540,9 +629,21 @@ export default function BuyerMarketplacePage() {
                                 aria-hidden="true"
                               />
                               {lot.cropName}
-                              <span className="inline-flex items-center gap-1 rounded-full bg-[var(--secondary)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--secondary-foreground)]">
+                              <span
+                                title={
+                                  timerMeta.closesAtLabel
+                                    ? `Closes at ${timerMeta.closesAtLabel}`
+                                    : undefined
+                                }
+                                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                                  timerMeta.urgent
+                                    ? 'bg-amber-100 text-amber-900 border border-amber-300'
+                                    : 'bg-[var(--secondary)] text-[var(--secondary-foreground)]'
+                                }`}
+                              >
                                 <Clock className="h-3 w-3 text-[var(--primary)]" />
-                                {lot.biddingDurationHours}h Bidding Window
+                                {timerMeta.label}
+                                {timerMeta.closesAtLabel ? ` (${timerMeta.closesAtLabel})` : ''}
                               </span>
                             </CardTitle>
                             <CardDescription className="mt-1 flex flex-wrap items-center gap-3 text-xs">
@@ -551,7 +652,7 @@ export default function BuyerMarketplacePage() {
                                 {lot.location}
                               </span>
                               <span>•</span>
-                              <span>Quality-Verified Harvest Lot</span>
+                              <span>{lot.biddingDurationHours}h Auction Window</span>
                             </CardDescription>
                           </div>
                           <Badge variant="verified">
@@ -565,18 +666,18 @@ export default function BuyerMarketplacePage() {
                         {/* Lot Visual + Quality Details */}
                         <div className="grid grid-cols-1 gap-4 rounded-xl border border-[var(--border)] bg-[var(--background)] p-3 sm:grid-cols-12">
                           <div className="sm:col-span-5">
-                            {lot.mediaUrl?.startsWith('data:video/') ? (
+                            {mediaSrc.startsWith('data:video/') ? (
                               <video
-                                src={lot.mediaUrl}
+                                src={mediaSrc}
                                 controls
-                                className="h-40 w-full rounded-lg border border-[var(--border)] bg-black object-cover"
+                                className="h-44 w-full rounded-lg border border-[var(--border)] bg-black object-cover"
                               />
                             ) : (
                               /* eslint-disable-next-line @next/next/no-img-element */
                               <img
-                                src={lot.mediaUrl}
+                                src={mediaSrc}
                                 alt={lot.cropName}
-                                className="h-40 w-full rounded-lg border border-[var(--border)] bg-white object-contain"
+                                className="h-44 w-full rounded-lg border border-[var(--border)] bg-white object-cover"
                               />
                             )}
                           </div>

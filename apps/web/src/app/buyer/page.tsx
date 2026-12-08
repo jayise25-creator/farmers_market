@@ -31,7 +31,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
-import { ApiClientError } from '@/lib/api/client';
+import { ApiClientError, getApiBaseUrl } from '@/lib/api/client';
 import { ensureDemoSession } from '@/lib/api/demo';
 import {
   type BuyerActivityResponse,
@@ -50,6 +50,14 @@ export default function BuyerMarketplacePage() {
   const [busyLotId, setBusyLotId] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [notice, setNotice] = React.useState<string | null>(null);
+  const [nowMs, setNowMs] = React.useState(() => Date.now());
+  const [apiBase, setApiBase] = React.useState('/api/v1');
+
+  React.useEffect(() => {
+    setApiBase(getApiBaseUrl());
+    const timer = setInterval(() => setNowMs(Date.now()), 15000);
+    return () => clearInterval(timer);
+  }, []);
 
   const [cropFilter, setCropFilter] = React.useState('');
   const [gradeFilter, setGradeFilter] = React.useState('');
@@ -294,7 +302,11 @@ export default function BuyerMarketplacePage() {
                   </CardContent>
                 </Card>
               ) : (
-                lots.map((lot) => {
+                lots
+                  .filter(
+                    (lot) => !lot.biddingEndsAt || Date.parse(lot.biddingEndsAt) > nowMs,
+                  )
+                  .map((lot) => {
                   const rawBid = bidAmounts[lot.id] ?? '';
                   const numericBid = Number.parseInt(rawBid, 10);
                   const isValid = Number.isFinite(numericBid) && numericBid > 0;
@@ -304,6 +316,14 @@ export default function BuyerMarketplacePage() {
                   const fee = Math.round(gross * 0.015);
                   const transportTotal = isValid ? lot.quantityKg * transportPerKg : 0;
                   const netFarmer = gross - fee - transportTotal;
+                  const imgSrc = lot.mediaUrl?.startsWith('/api/v1/')
+                    ? `${apiBase}${lot.mediaUrl.slice('/api/v1'.length)}`
+                    : lot.mediaUrl;
+                  const msLeft = lot.biddingEndsAt
+                    ? Math.max(0, Date.parse(lot.biddingEndsAt) - nowMs)
+                    : null;
+                  const hrsLeft = msLeft !== null ? Math.floor(msLeft / 3600000) : null;
+                  const minsLeft = msLeft !== null ? Math.floor((msLeft % 3600000) / 60000) : null;
 
                   return (
                     <Card key={lot.id} data-testid={`buyer-lot-${lot.id}`}>
@@ -318,7 +338,9 @@ export default function BuyerMarketplacePage() {
                               {lot.cropName}
                               <span className="inline-flex items-center gap-1 rounded-full bg-zinc-100 px-2.5 py-0.5 text-[11px] font-medium text-zinc-800">
                                 <Clock className="h-3 w-3 text-[var(--primary)]" />
-                                {lot.biddingDurationHours}h Window
+                                {hrsLeft !== null && minsLeft !== null
+                                  ? `Closes in ${hrsLeft}h ${minsLeft}m`
+                                  : `${lot.biddingDurationHours}h Window`}
                               </span>
                             </CardTitle>
                             <CardDescription className="mt-1 flex flex-wrap items-center gap-3 text-xs">
@@ -348,18 +370,18 @@ export default function BuyerMarketplacePage() {
                         {/* Crop Media + Quality Report */}
                         <div className="grid grid-cols-1 gap-3 rounded-lg border border-[var(--border)] bg-zinc-50/70 p-3 sm:grid-cols-12">
                           <div className="sm:col-span-5">
-                            {lot.mediaUrl?.startsWith('data:video/') ? (
+                            {imgSrc?.startsWith('data:video/') ? (
                               <video
-                                src={lot.mediaUrl}
+                                src={imgSrc}
                                 controls
                                 className="h-36 w-full rounded border border-zinc-300 object-cover"
                               />
                             ) : (
                               /* eslint-disable-next-line @next/next/no-img-element */
                               <img
-                                src={lot.mediaUrl}
+                                src={imgSrc}
                                 alt={lot.cropName}
-                                className="h-36 w-full rounded border border-zinc-300 bg-white object-contain"
+                                className="h-36 w-full rounded border border-zinc-300 bg-white object-cover"
                               />
                             )}
                           </div>

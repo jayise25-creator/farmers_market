@@ -1,4 +1,4 @@
-import { ForbiddenException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { MarketBid, MarketListingStatus } from '@prisma/client';
 import {
   MarketplaceService,
@@ -106,5 +106,54 @@ describe('Marketplace buyer anonymity and deterministic net-payout ranking', () 
         deliveryMode: 'FARM_GATE_PICKUP',
       }),
     ).rejects.toThrow(ForbiddenException);
+  });
+
+  it('automatically expires overdue listings during buyer browsing and rejects bids past biddingEndsAt', async () => {
+    const pastEnd = new Date(Date.now() - 60_000);
+    const updateMany = jest.fn().mockResolvedValue({ count: 1 });
+    const findMany = jest.fn().mockResolvedValue([]);
+
+    const service = new MarketplaceService(
+      {
+        marketListing: {
+          updateMany,
+          findMany,
+          findUnique: jest.fn().mockResolvedValue({
+            id: 'lot-expired-1',
+            cropName: 'Expired Onion',
+            quantityKg: 500,
+            status: MarketListingStatus.LIVE_FOR_BIDS,
+            biddingEndsAt: pastEnd,
+            bids: [],
+            aliases: [],
+          }),
+        },
+      } as never,
+      {} as never,
+      {} as never,
+      {} as never,
+    );
+
+    const liveLots = await service.listLiveBuyerLots();
+    expect(liveLots).toEqual([]);
+    expect(updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          status: MarketListingStatus.LIVE_FOR_BIDS,
+        }),
+        data: expect.objectContaining({
+          status: MarketListingStatus.EXPIRED,
+        }),
+      }),
+    );
+
+    await expect(
+      service.placeBuyerBid({
+        listingId: 'lot-expired-1',
+        buyerUserId: 'buyer-eligible-1',
+        amountPerKg: 50,
+        deliveryMode: 'FARM_GATE_PICKUP',
+      }),
+    ).rejects.toThrow(BadRequestException);
   });
 });

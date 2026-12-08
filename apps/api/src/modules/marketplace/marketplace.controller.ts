@@ -1,3 +1,5 @@
+import { createReadStream, existsSync, statSync } from 'node:fs';
+import * as path from 'node:path';
 import {
   Body,
   Controller,
@@ -10,6 +12,7 @@ import {
   Put,
   Query,
   Req,
+  Res,
   UseGuards,
 } from '@nestjs/common';
 import { Type } from 'class-transformer';
@@ -77,6 +80,29 @@ class InspectorReviewListingDto {
   @IsIn(['APPROVE', 'REJECT']) decision!: 'APPROVE' | 'REJECT';
   @IsOptional() @IsString() @MaxLength(32) verifiedGrade?: string;
   @IsOptional() @IsString() @MaxLength(2000) inspectorNotes?: string;
+}
+
+interface CropImageStreamWriter {
+  status(code: number): CropImageStreamWriter;
+  setHeader(name: string, value: string | number): void;
+  end(body?: string): void;
+}
+
+function resolveCropPhotoPath(slug: string): string | null {
+  if (!/^[a-z0-9-]+(?:\.jpg)?$/i.test(slug)) return null;
+  const normalized = slug.toLowerCase().endsWith('.jpg')
+    ? slug.toLowerCase()
+    : `${slug.toLowerCase()}.jpg`;
+  const candidates = [
+    path.resolve(__dirname, '../../../assets/crops', normalized),
+    path.resolve(__dirname, '../../../../assets/crops', normalized),
+    path.resolve(process.cwd(), 'apps/api/assets/crops', normalized),
+    path.resolve(process.cwd(), 'assets/crops', normalized),
+  ];
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) return candidate;
+  }
+  return null;
 }
 
 @Controller('marketplace')
@@ -164,6 +190,24 @@ export class MarketplaceController {
   }
 
   // ================= BUYER ENDPOINTS =================
+
+  @Get('crop-photo/:slug')
+  streamCropPhoto(
+    @Param('slug') slug: string,
+    @Res() res: CropImageStreamWriter,
+  ): void {
+    const filePath = resolveCropPhotoPath(slug);
+    if (!filePath) {
+      res.status(HttpStatus.NOT_FOUND).end('Crop photo not found');
+      return;
+    }
+    const stat = statSync(filePath);
+    res.status(HttpStatus.OK);
+    res.setHeader('Content-Type', 'image/jpeg');
+    res.setHeader('Content-Length', stat.size);
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    createReadStream(filePath).pipe(res as unknown as NodeJS.WritableStream);
+  }
 
   @Get('buyer/listings')
   listLiveBuyerLots(

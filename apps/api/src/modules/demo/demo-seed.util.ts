@@ -953,105 +953,261 @@ export async function seedSystemAndDemoData(prisma: PrismaClient): Promise<void>
         ],
       });
 
-      // 7. Seed initial Real Marketplace listings ONLY if MarketListing table is empty (never overwrite real farmer data!)
-      const existingRealCount = await tx.marketListing.count();
-      if (existingRealCount === 0) {
-        const chilliSvg =
-          'data:image/svg+xml;utf8,' +
-          encodeURIComponent(
-            '<svg xmlns="http://www.w3.org/2000/svg" width="480" height="280"><rect width="480" height="280" fill="#3f1010"/><g fill="#c91d1d"><ellipse cx="90" cy="80" rx="45" ry="11" transform="rotate(15 90 80)"/><ellipse cx="190" cy="95" rx="48" ry="12" transform="rotate(-12 190 95)"/><ellipse cx="300" cy="75" rx="46" ry="11" transform="rotate(20 300 75)"/><ellipse cx="390" cy="105" rx="44" ry="12" transform="rotate(-18 390 105)"/><ellipse cx="130" cy="155" rx="50" ry="12" transform="rotate(-8 130 155)"/><ellipse cx="250" cy="150" rx="48" ry="13" transform="rotate(14 250 150)"/><ellipse cx="360" cy="165" rx="46" ry="11" transform="rotate(-10 360 165)"/><ellipse cx="180" cy="210" rx="47" ry="12" transform="rotate(9 180 210)"/><ellipse cx="310" cy="215" rx="45" ry="11" transform="rotate(-14 310 215)"/></g><rect x="14" y="232" width="452" height="34" rx="6" fill="rgba(0,0,0,0.7)"/><text x="26" y="254" fill="#fff" font-family="sans-serif" font-size="14" font-weight="bold">Byadgi Dry Red Chilli — Harvest Crate Sample (Haveri)</text></svg>',
-          );
-        const onionSvg =
-          'data:image/svg+xml;utf8,' +
-          encodeURIComponent(
-            '<svg xmlns="http://www.w3.org/2000/svg" width="480" height="280"><rect width="480" height="280" fill="#3a1c2e"/><g fill="#9e2a5b"><circle cx="105" cy="95" r="34"/><circle cx="195" cy="90" r="36"/><circle cx="290" cy="100" r="35"/><circle cx="380" cy="92" r="33"/><circle cx="145" cy="170" r="37"/><circle cx="245" cy="168" r="35"/><circle cx="345" cy="172" r="36"/></g><rect x="14" y="232" width="452" height="34" rx="6" fill="rgba(0,0,0,0.7)"/><text x="26" y="254" fill="#fff" font-family="sans-serif" font-size="14" font-weight="bold">Nashik Red Onion (55mm+) — Pending Inspector Review</text></svg>',
-          );
+      // 7. Enforce expiry on past-due LIVE_FOR_BIDS lots, upgrade legacy SVGs to real crop photography,
+      // and ensure our 7 curated harvest lots + 1 pending inspector lot are present with fresh timers.
+      await tx.marketListing.updateMany({
+        where: {
+          status: 'LIVE_FOR_BIDS',
+          biddingEndsAt: { lte: now },
+        },
+        data: {
+          status: 'EXPIRED',
+          closedReason: 'BIDDING_WINDOW_EXPIRED',
+        },
+      });
 
-        const realLiveChilli = await tx.marketListing.create({
-          data: {
-            farmerUserId: farmerUser.id,
-            farmerPhone: farmerMeta.phoneNumber,
-            farmerName: farmerMeta.displayName,
-            location: 'Haveri, Karnataka',
-            sourceChannel: 'WHATSAPP',
-            cropName: 'Byadgi Dry Red Chilli (Grade A)',
-            quantityKg: 1500,
-            reservePricePerKg: 180,
-            biddingDurationHours: 12,
-            biddingEndsAt: new Date(now.getTime() + 10 * 60 * 60 * 1000),
-            mediaType: 'PHOTO',
-            mediaUrl: chilliSvg,
+      const curatedLiveShowcase = [
+        {
+          cropName: 'Byadgi Dry Red Chilli (Grade A)',
+          location: 'Haveri, Karnataka',
+          quantityKg: 1500,
+          reservePricePerKg: 180,
+          biddingDurationHours: 8,
+          mediaUrl: '/api/v1/marketplace/crop-photo/byadgi-chilli.jpg',
+          aiDetectedCrop: 'Byadgi Dry Red Chilli',
+          aiGrade: 'A',
+          aiConfidence: 95,
+          aiExplanation:
+            'Uniform deep-red Byadgi chilli pods with clean skin wrinkling and no visible mold or discoloration (Suggested Grade A).',
+          verifiedGrade: 'Grade A',
+          inspectorNotes:
+            'Pods verified clean, sun-dried (<11% moisture), Export Grade A approved.',
+          seedSampleBid: true,
+        },
+        {
+          cropName: 'Nashik Red Onion (Export 55mm+)',
+          location: 'Nashik, Maharashtra',
+          quantityKg: 2400,
+          reservePricePerKg: 32,
+          biddingDurationHours: 6,
+          mediaUrl: '/api/v1/marketplace/crop-photo/nashik-onion.jpg',
+          aiDetectedCrop: 'Nashik Red Onion Bulbs',
+          aiGrade: 'A',
+          aiConfidence: 94,
+          aiExplanation:
+            '55mm+ deep-crimson onion bulbs with well-cured dry outer tunic and intact roots (Suggested Grade A).',
+          verifiedGrade: 'Grade A',
+          inspectorNotes:
+            'Sorted 55mm+ export bulbs verified zero neck rot and firm bulbs.',
+          seedSampleBid: false,
+        },
+        {
+          cropName: 'Kalaburagi Arhar / Tur Dal (GI-Tagged)',
+          location: 'Kalaburagi, Karnataka',
+          quantityKg: 3000,
+          reservePricePerKg: 96,
+          biddingDurationHours: 12,
+          mediaUrl: '/api/v1/marketplace/crop-photo/tur-dal.jpg',
+          aiDetectedCrop: 'Dried Pulses & Lentil Grains',
+          aiGrade: 'A',
+          aiConfidence: 93,
+          aiExplanation:
+            'Clean split and whole pulses showing uniform grain size and minimal foreign matter (Suggested Grade A).',
+          verifiedGrade: 'Grade A',
+          inspectorNotes:
+            'GI-tagged Kalaburagi pulse lot verified <10% moisture and machine-cleaned.',
+          seedSampleBid: false,
+        },
+        {
+          cropName: 'Sharbati Golden Wheat (Milling Grade)',
+          location: 'Sehore, Madhya Pradesh',
+          quantityKg: 4500,
+          reservePricePerKg: 29,
+          biddingDurationHours: 16,
+          mediaUrl: '/api/v1/marketplace/crop-photo/wheat-grain.jpg',
+          aiDetectedCrop: 'Golden Harvest Wheat',
+          aiGrade: 'A',
+          aiConfidence: 96,
+          aiExplanation:
+            'Sun-matured golden Sharbati wheat ears showing full grain fill and clean threshing quality (Suggested Grade A).',
+          verifiedGrade: 'Grade A',
+          inspectorNotes:
+            'High-protein Sharbati lot verified uniform plump amber kernels.',
+          seedSampleBid: false,
+        },
+        {
+          cropName: '1121 Basmati Paddy & Long-Grain Rice',
+          location: 'Karnal, Haryana',
+          quantityKg: 3200,
+          reservePricePerKg: 74,
+          biddingDurationHours: 18,
+          mediaUrl: '/api/v1/marketplace/crop-photo/basmati-rice.jpg',
+          aiDetectedCrop: 'Long-Grain Basmati Rice',
+          aiGrade: 'A',
+          aiConfidence: 94,
+          aiExplanation:
+            'Slender aged extra-long Basmati kernels with minimal broken grains and natural aroma (Suggested Grade A).',
+          verifiedGrade: 'Grade A',
+          inspectorNotes:
+            'Aged 1121 Basmati lot checked <2% broken ratio, ready for export.',
+          seedSampleBid: false,
+        },
+        {
+          cropName: 'Kolar Vine Red Tomato (Fresh Crate)',
+          location: 'Kolar, Karnataka',
+          quantityKg: 1200,
+          reservePricePerKg: 26,
+          biddingDurationHours: 5,
+          mediaUrl: '/api/v1/marketplace/crop-photo/fresh-tomato.jpg',
+          aiDetectedCrop: 'Fresh Red Tomatoes',
+          aiGrade: 'A',
+          aiConfidence: 95,
+          aiExplanation:
+            'Firm vine-ripened red tomatoes with smooth unblemished skin and fresh green calyx (Suggested Grade A).',
+          verifiedGrade: 'Grade A',
+          inspectorNotes:
+            'Same-morning harvest crates inspected crisp with zero bruising.',
+          seedSampleBid: false,
+        },
+        {
+          cropName: 'Agra Chipping & Table Potato (Bulk Lot)',
+          location: 'Agra, Uttar Pradesh',
+          quantityKg: 5000,
+          reservePricePerKg: 21,
+          biddingDurationHours: 24,
+          mediaUrl: '/api/v1/marketplace/crop-photo/potato.jpg',
+          aiDetectedCrop: 'Fresh Harvested Potatoes',
+          aiGrade: 'B',
+          aiConfidence: 91,
+          aiExplanation:
+            'Mixed skin-set cured potatoes with low surface soil and high dry-matter suitability (Suggested Grade B).',
+          verifiedGrade: 'Grade B',
+          inspectorNotes:
+            'Sorted 45mm+ dry tubers cleared for bulk mandi & processor buyers.',
+          seedSampleBid: false,
+        },
+      ];
+
+      for (const [idx, item] of curatedLiveShowcase.entries()) {
+        // Upgrade any old SVG preview belonging to this crop
+        await tx.marketListing.updateMany({
+          where: {
+            cropName: item.cropName,
             mediaMimeType: 'image/svg+xml',
+          },
+          data: {
+            mediaUrl: item.mediaUrl,
+            mediaMimeType: 'image/jpeg',
+          },
+        });
+
+        const activeMatch = await tx.marketListing.findFirst({
+          where: {
+            cropName: item.cropName,
             status: 'LIVE_FOR_BIDS',
-            aiDetectedCrop: 'Byadgi Dry Red Chilli',
-            aiMatchesSelectedCrop: true,
-            aiGrade: 'A',
-            aiConfidence: 95,
-            aiIssuesJson: JSON.stringify([]),
-            aiExplanation:
-              'Advisory AI analysis detected uniform deep-red Byadgi chilli pods with clean skin wrinkling and no visible mold or discoloration (Suggested Grade A).',
-            aiModel: 'gemini-4-hydrogen',
-            inspectorStatus: 'APPROVED',
-            inspectorUserId: officerUser.id,
-            inspectorName: officerMeta.displayName,
-            inspectorNotes: 'Pods verified clean, dry (<11% moisture), Export Grade A approved.',
-            verifiedGrade: 'Grade A',
-            inspectedAt: new Date(now.getTime() - 45 * 60 * 1000),
-            farmerConfirmedAt: new Date(now.getTime() - 30 * 60 * 1000),
+            biddingEndsAt: { gt: now },
           },
         });
 
-        await tx.marketBuyerAlias.create({
-          data: {
-            listingId: realLiveChilli.id,
-            buyerUserId: verifiedUser.id,
-            aliasCode: 'Verified Buyer #B-209',
-            buyerRating: '4.9★ KYC-Verified',
-            distanceKm: 42,
-          },
-        });
+        if (!activeMatch) {
+          const created = await tx.marketListing.create({
+            data: {
+              farmerUserId: farmerUser.id,
+              farmerPhone: farmerMeta.phoneNumber,
+              farmerName: farmerMeta.displayName,
+              location: item.location,
+              sourceChannel: 'WHATSAPP',
+              cropName: item.cropName,
+              quantityKg: item.quantityKg,
+              reservePricePerKg: item.reservePricePerKg,
+              biddingDurationHours: item.biddingDurationHours,
+              biddingEndsAt: new Date(
+                now.getTime() + item.biddingDurationHours * 60 * 60 * 1000,
+              ),
+              mediaType: 'PHOTO',
+              mediaUrl: item.mediaUrl,
+              mediaMimeType: 'image/jpeg',
+              status: 'LIVE_FOR_BIDS',
+              aiDetectedCrop: item.aiDetectedCrop,
+              aiMatchesSelectedCrop: true,
+              aiGrade: item.aiGrade,
+              aiConfidence: item.aiConfidence,
+              aiIssuesJson: JSON.stringify([]),
+              aiExplanation: item.aiExplanation,
+              aiModel: 'gemini-4-hydrogen',
+              inspectorStatus: 'APPROVED',
+              inspectorUserId: officerUser.id,
+              inspectorName: officerMeta.displayName,
+              inspectorNotes: item.inspectorNotes,
+              verifiedGrade: item.verifiedGrade,
+              inspectedAt: new Date(now.getTime() - (40 + idx * 5) * 60 * 1000),
+              farmerConfirmedAt: new Date(now.getTime() - (25 + idx * 4) * 60 * 1000),
+            },
+          });
 
-        await tx.marketBid.create({
-          data: {
-            listingId: realLiveChilli.id,
-            buyerUserId: verifiedUser.id,
-            aliasCode: 'Verified Buyer #B-209',
-            buyerRating: '4.9★ KYC-Verified',
-            distanceKm: 42,
-            amountPerKg: 186,
-            deliveryMode: 'FARM_GATE_PICKUP',
-            transportCostPerKg: 0,
-            grossAmount: 279000,
-            commissionAmount: 4185,
-            transportDeduction: 0,
-            netFarmerPayout: 274815,
-            netEffectivePerKg: 183.21,
-            status: 'ACTIVE',
-          },
-        });
+          if (item.seedSampleBid) {
+            await tx.marketBuyerAlias.create({
+              data: {
+                listingId: created.id,
+                buyerUserId: verifiedUser.id,
+                aliasCode: 'Verified Buyer #B-209',
+                buyerRating: '4.9★ KYC-Verified',
+                distanceKm: 42,
+              },
+            });
 
+            await tx.marketBid.create({
+              data: {
+                listingId: created.id,
+                buyerUserId: verifiedUser.id,
+                aliasCode: 'Verified Buyer #B-209',
+                buyerRating: '4.9★ KYC-Verified',
+                distanceKm: 42,
+                amountPerKg: 186,
+                deliveryMode: 'FARM_GATE_PICKUP',
+                transportCostPerKg: 0,
+                grossAmount: 279000,
+                commissionAmount: 4185,
+                transportDeduction: 0,
+                netFarmerPayout: 274815,
+                netEffectivePerKg: 183.21,
+                status: 'ACTIVE',
+              },
+            });
+          }
+        }
+      }
+
+      // Ensure at least 1 PENDING_INSPECTOR_REVIEW lot exists with real photo for Inspector Queue
+      const existingPendingSoy = await tx.marketListing.findFirst({
+        where: {
+          cropName: 'Malwa Non-GMO Yellow Soybean',
+          status: 'PENDING_INSPECTOR_REVIEW',
+        },
+      });
+      if (!existingPendingSoy) {
         await tx.marketListing.create({
           data: {
             farmerUserId: farmerUser.id,
             farmerPhone: farmerMeta.phoneNumber,
             farmerName: farmerMeta.displayName,
-            location: 'Haveri, Karnataka',
+            location: 'Indore, Madhya Pradesh',
             sourceChannel: 'WHATSAPP',
-            cropName: 'Nashik Red Onion (55mm+ Export)',
-            quantityKg: 2000,
-            reservePricePerKg: 32,
+            cropName: 'Malwa Non-GMO Yellow Soybean',
+            quantityKg: 2800,
+            reservePricePerKg: 48,
             biddingDurationHours: 12,
             mediaType: 'PHOTO',
-            mediaUrl: onionSvg,
-            mediaMimeType: 'image/svg+xml',
+            mediaUrl: '/api/v1/marketplace/crop-photo/soybean.jpg',
+            mediaMimeType: 'image/jpeg',
             status: 'PENDING_INSPECTOR_REVIEW',
-            aiDetectedCrop: 'Nashik Red Onion Bulbs',
+            aiDetectedCrop: 'Yellow Soybean Pods',
             aiMatchesSelectedCrop: true,
             aiGrade: 'A',
             aiConfidence: 93,
-            aiIssuesJson: JSON.stringify(['Minor outer papery skin peeling on 2% of bulbs']),
+            aiIssuesJson: JSON.stringify(['Minor pod hull dust on sample batch']),
             aiExplanation:
-              'Advisory AI analysis identified 55mm+ red onion bulbs with dry outer tunic and no neck rot. Forwarded to Human Quality Inspector for final approval.',
+              'Advisory AI analysis identified plump yellow soybean seeds inside dry mature pods. Forwarded to Human Quality Inspector for final approval.',
             aiModel: 'gemini-4-hydrogen',
             inspectorStatus: 'PENDING',
           },
