@@ -28,6 +28,7 @@ import {
 import { MetaWhatsAppClient } from '../whatsapp/meta-whatsapp.client';
 import { toStoredPhone, toWhatsAppDigits } from '../whatsapp/whatsapp-format';
 import {
+  buildFarmerSupportTicketDecisionWhatsAppReply,
   buildFarmerVerificationDecisionWhatsAppReply,
   buildInspectorApprovedWhatsAppReply,
   buildInspectorRejectedWhatsAppReply,
@@ -994,11 +995,21 @@ export class MarketplaceService {
 
       if (farmer?.phoneNumber) {
         const farmerLocale = await this.resolveFarmerLocale(farmer.phoneNumber);
-        const msg = buildFarmerVerificationDecisionWhatsAppReply(farmerLocale, {
-          farmerName: farmer.displayName ?? 'Farmer',
-          decision: params.decision,
-          notes: params.officerNotes ?? params.notes ?? updated.officerNotes,
-        });
+        const isSupportTicket =
+          updated.type === 'MOBILE' ||
+          Boolean(updated.applicantName?.startsWith('[SUPPORT CALL]'));
+        const msg = isSupportTicket
+          ? buildFarmerSupportTicketDecisionWhatsAppReply(farmerLocale, {
+              ticketId: updated.id,
+              farmerName: farmer.displayName ?? 'Farmer',
+              decision: params.decision,
+              notes: params.officerNotes ?? params.notes ?? updated.officerNotes,
+            })
+          : buildFarmerVerificationDecisionWhatsAppReply(farmerLocale, {
+              farmerName: farmer.displayName ?? 'Farmer',
+              decision: params.decision,
+              notes: params.officerNotes ?? params.notes ?? updated.officerNotes,
+            });
 
         await this.whatsappClient.sendAndRecord({
           toPhone: farmer.phoneNumber,

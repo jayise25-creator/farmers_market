@@ -10,7 +10,11 @@ import {
   Clock,
   FileText,
   History,
+  LifeBuoy,
+  MessageSquare,
+  PhoneCall,
   RefreshCw,
+  Search,
   ShieldAlert,
   XCircle,
 } from 'lucide-react';
@@ -25,6 +29,7 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { Separator } from '@/components/ui/separator';
@@ -48,6 +53,34 @@ import {
   getEligibilityBadgeConfig,
 } from '@/lib/verification-ui';
 
+function isSupportTicketCase(item: VerificationCaseDetail): boolean {
+  return (
+    item.type === 'MOBILE' ||
+    Boolean(item.applicantName?.startsWith('[SUPPORT CALL]'))
+  );
+}
+
+function formatTicketCode(id: string): string {
+  return `#SUP-${id.slice(-6).toUpperCase()}`;
+}
+
+function extractPhoneFromCase(item: VerificationCaseDetail): string | null {
+  const fromDoc = item.documents.find((d) => /^\+?\d{10,15}$/.test(d.documentNumber?.trim() ?? ''))
+    ?.documentNumber?.trim();
+  if (fromDoc) return fromDoc;
+  if (item.organisationProfile?.contactPhone?.trim()) {
+    return item.organisationProfile.contactPhone.trim();
+  }
+  const match = (item.applicantName ?? '').match(/(\+?\d{10,14})/);
+  return match?.[1] ?? null;
+}
+
+const SUPPORT_QUICK_NOTES = [
+  'Called farmer and resolved onboarding / listing difficulty.',
+  'Guided farmer step-by-step on WhatsApp to upload crop details.',
+  'Need a bit more detail — please reply on WhatsApp or pick up our call.',
+];
+
 export default function VerificationOfficerDashboardPage() {
   const router = useRouter();
   const [queue, setQueue] = React.useState<VerificationCasesListResponse>({
@@ -60,6 +93,8 @@ export default function VerificationOfficerDashboardPage() {
     },
   });
   const [selectedCase, setSelectedCase] = React.useState<VerificationCaseDetail | null>(null);
+  const [queueTab, setQueueTab] = React.useState<'ALL' | 'SUPPORT' | 'KYC'>('ALL');
+  const [searchQuery, setSearchQuery] = React.useState('');
   const [statusFilter, setStatusFilter] = React.useState<VerificationSubmissionStatus | ''>('');
   const [subjectFilter, setSubjectFilter] = React.useState<VerificationSubjectType | ''>('');
   const [notes, setNotes] = React.useState('');
@@ -117,10 +152,74 @@ export default function VerificationOfficerDashboardPage() {
   );
 
   React.useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      const tabParam = params.get('tab');
+      const searchParam = params.get('search');
+      if (tabParam === 'SUPPORT' || tabParam === 'KYC' || tabParam === 'ALL') {
+        setQueueTab(tabParam);
+      }
+      if (searchParam) {
+        setSearchQuery(searchParam);
+      }
+    }
+  }, []);
+
+  React.useEffect(() => {
     void fetchQueue(statusFilter, subjectFilter, null, false);
     // Re-fetch when filters change cleanly
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [statusFilter, subjectFilter]);
+
+  const supportTicketsAll = React.useMemo(
+    () => queue.items.filter((item) => isSupportTicketCase(item)),
+    [queue.items],
+  );
+  const openSupportTicketsCount = React.useMemo(
+    () =>
+      supportTicketsAll.filter(
+        (t) =>
+          t.submissionStatus === 'PENDING' ||
+          t.submissionStatus === 'UNDER_REVIEW' ||
+          t.submissionStatus === 'MORE_INFO_REQUESTED',
+      ).length,
+    [supportTicketsAll],
+  );
+  const visibleItems = React.useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return queue.items.filter((item) => {
+      const isTicket = isSupportTicketCase(item);
+      if (queueTab === 'SUPPORT' && !isTicket) return false;
+      if (queueTab === 'KYC' && isTicket) return false;
+      if (!q) return true;
+      const ticketCode = formatTicketCode(item.id).toLowerCase();
+      const phone = (extractPhoneFromCase(item) ?? '').toLowerCase();
+      const name = (
+        item.applicantName ??
+        item.organisationProfile?.tradeName ??
+        item.buyerProfile?.contactName ??
+        ''
+      ).toLowerCase();
+      const loc = (item.location ?? '').toLowerCase();
+      const noteText = (item.officerNotes ?? item.reviewNotes ?? '').toLowerCase();
+      return (
+        ticketCode.includes(q) ||
+        item.id.toLowerCase().includes(q) ||
+        phone.includes(q) ||
+        name.includes(q) ||
+        loc.includes(q) ||
+        noteText.includes(q)
+      );
+    });
+  }, [queue.items, queueTab, searchQuery]);
+
+  React.useEffect(() => {
+    if (visibleItems.length > 0 && (!selectedCase || !visibleItems.some((i) => i.id === selectedCase.id))) {
+      const first = visibleItems[0]!;
+      setSelectedCase(first);
+      setNotes(first.officerNotes ?? first.reviewNotes ?? '');
+    }
+  }, [visibleItems, selectedCase]);
 
   async function handleSelectCase(item: VerificationCaseDetail) {
     setDecisionNotice(null);
@@ -153,15 +252,30 @@ export default function VerificationOfficerDashboardPage() {
       });
       setSelectedCase(updated);
       setNotes(updated.officerNotes ?? updated.reviewNotes ?? '');
+      const isTicket = isSupportTicketCase(updated);
+      const displayLabel =
+        updated.applicantName ??
+        updated.organisationProfile?.tradeName ??
+        updated.buyerProfile?.contactName ??
+        'Applicant';
       setDecisionNotice(
-        decision === 'APPROVED'
-          ? `APPROVED — ${
-              updated.applicantName ??
-              updated.organisationProfile?.tradeName ??
-              updated.buyerProfile?.contactName ??
-              'Applicant'
-            }${updated.subjectType === 'FARMER' ? ' (Farmer notified on WhatsApp!)' : ' is now eligible to bid.'}`
-          : `Decision recorded: ${decision.replace(/_/g, ' ')}.${updated.subjectType === 'FARMER' ? ' Farmer notified on WhatsApp.' : ''}`,
+        isTicket
+          ? `${formatTicketCode(updated.id)} ${
+              decision === 'APPROVED'
+                ? 'RESOLVED'
+                : decision === 'MORE_INFO_REQUESTED'
+                  ? 'FOLLOW-UP SENT'
+                  : 'CLOSED'
+            } — ${displayLabel} notified directly on WhatsApp.`
+          : decision === 'APPROVED'
+            ? `APPROVED — ${displayLabel}${
+                updated.subjectType === 'FARMER'
+                  ? ' (Farmer notified on WhatsApp!)'
+                  : ' is now eligible to bid.'
+              }`
+            : `Decision recorded: ${decision.replace(/_/g, ' ')}.${
+                updated.subjectType === 'FARMER' ? ' Farmer notified on WhatsApp.' : ''
+              }`,
       );
       await fetchQueue(statusFilter, subjectFilter, updated.id, false);
     } catch (err) {
@@ -200,10 +314,10 @@ export default function VerificationOfficerDashboardPage() {
           <div>
             <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight">
               <ClipboardCheck className="h-6 w-6 text-[var(--primary)]" aria-hidden="true" />
-              Verification Officer Dashboard
+              Verification &amp; Support Ticket Desk
             </h1>
             <p className="text-sm text-[var(--muted-foreground)]">
-              Review submitted buyer and farmer KYC dossiers, request supporting evidence, and approve marketplace eligibility.
+              Review buyer &amp; farmer KYC dossiers and resolve WhatsApp Customer Support callback tickets in one place.
             </p>
           </div>
           <Button
@@ -218,6 +332,41 @@ export default function VerificationOfficerDashboardPage() {
               aria-hidden="true"
             />
             Refresh Queue
+          </Button>
+        </div>
+
+        {/* Dedicated Mode Tabs: All / Support Tickets / KYC Verification */}
+        <div className="flex flex-wrap items-center gap-2 border-b border-[var(--border)] pb-3">
+          <Button
+            type="button"
+            size="sm"
+            variant={queueTab === 'ALL' ? 'default' : 'outline'}
+            onClick={() => setQueueTab('ALL')}
+          >
+            All Queue ({queue.items.length})
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant={queueTab === 'SUPPORT' ? 'default' : 'outline'}
+            onClick={() => setQueueTab('SUPPORT')}
+          >
+            <LifeBuoy className="mr-1.5 h-4 w-4" />
+            Support Tickets ({supportTicketsAll.length})
+            {openSupportTicketsCount > 0 ? (
+              <Badge variant="rejected" className="ml-2 px-1.5 py-0 text-[10px]">
+                {openSupportTicketsCount} Open
+              </Badge>
+            ) : null}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant={queueTab === 'KYC' ? 'default' : 'outline'}
+            onClick={() => setQueueTab('KYC')}
+          >
+            <FileText className="mr-1.5 h-4 w-4" />
+            KYC Verifications ({queue.items.length - supportTicketsAll.length})
           </Button>
         </div>
 
@@ -272,10 +421,24 @@ export default function VerificationOfficerDashboardPage() {
           </Card>
         </div>
 
-        {/* Filter Controls */}
+        {/* Search & Filter Controls */}
         <Card>
           <CardContent className="flex flex-wrap items-end gap-4 p-4">
-            <div className="w-full space-y-1.5 sm:w-52">
+            <div className="min-w-[220px] flex-1 space-y-1.5">
+              <Label htmlFor="searchTickets">Search Ticket ID, Name, Phone, or Issue</Label>
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-[var(--muted-foreground)]" />
+                <Input
+                  id="searchTickets"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="e.g. #SUP-, 8260689877, Haveri..."
+                  className="pl-8"
+                />
+              </div>
+            </div>
+
+            <div className="w-full space-y-1.5 sm:w-48">
               <Label htmlFor="filterStatus">Filter by Status</Label>
               <Select
                 id="filterStatus"
@@ -310,13 +473,14 @@ export default function VerificationOfficerDashboardPage() {
               </Select>
             </div>
 
-            {statusFilter || subjectFilter ? (
+            {statusFilter || subjectFilter || searchQuery ? (
               <Button
                 variant="ghost"
                 size="sm"
                 onClick={() => {
                   setStatusFilter('');
                   setSubjectFilter('');
+                  setSearchQuery('');
                 }}
               >
                 Clear Filters
@@ -341,8 +505,18 @@ export default function VerificationOfficerDashboardPage() {
           {/* Queue Table */}
           <Card className="lg:col-span-7">
             <CardHeader>
-              <CardTitle className="text-base">Verification Queue ({queue.items.length})</CardTitle>
-              <CardDescription>Select any submission row to inspect profile details and record a decision.</CardDescription>
+              <CardTitle className="text-base">
+                {queueTab === 'SUPPORT'
+                  ? `Support Tickets (${visibleItems.length})`
+                  : queueTab === 'KYC'
+                    ? `KYC Verification Queue (${visibleItems.length})`
+                    : `Verification & Support Queue (${visibleItems.length})`}
+              </CardTitle>
+              <CardDescription>
+                {queueTab === 'SUPPORT'
+                  ? 'Select a farmer support ticket to read the exact issue, call or open WhatsApp chat, and mark resolved.'
+                  : 'Select any submission row to inspect profile details, support context, and record a decision.'}
+              </CardDescription>
             </CardHeader>
             <CardContent className="p-0">
               {loading ? (
@@ -351,30 +525,32 @@ export default function VerificationOfficerDashboardPage() {
                   <Skeleton className="h-12 w-full" />
                   <Skeleton className="h-12 w-full" />
                 </div>
-              ) : queue.items.length === 0 ? (
+              ) : visibleItems.length === 0 ? (
                 <div className="p-6 text-center text-sm text-[var(--muted-foreground)]" data-testid="empty-queue-message">
-                  No verification cases match the selected filters.
+                  No verification cases or support tickets match your current filters.
                 </div>
               ) : (
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-sm" data-testid="verification-queue-table">
                     <thead className="border-b border-[var(--border)] bg-[var(--muted)]/60 text-xs text-[var(--muted-foreground)]">
                       <tr>
-                        <th className="px-4 py-2.5 font-medium">Applicant</th>
-                        <th className="px-3 py-2.5 font-medium">Type</th>
+                        <th className="px-4 py-2.5 font-medium">Applicant / Ticket</th>
+                        <th className="px-3 py-2.5 font-medium">Category</th>
                         <th className="px-3 py-2.5 font-medium">Docs</th>
-                        <th className="px-3 py-2.5 font-medium">Case Status</th>
-                        <th className="px-3 py-2.5 font-medium">Eligibility</th>
+                        <th className="px-3 py-2.5 font-medium">Status</th>
+                        <th className="px-3 py-2.5 font-medium">Eligibility / Action</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[var(--border)]">
-                      {queue.items.map((item) => {
+                      {visibleItems.map((item) => {
                         const caseBadge = getCaseStatusBadgeConfig(item.submissionStatus);
+                        const isTicket = isSupportTicketCase(item);
+                        const ticketCode = formatTicketCode(item.id);
                         const eligBadge = getEligibilityBadgeConfig(
                           item.buyerProfile?.eligibilityStatus,
                         );
                         const displayName =
-                          item.applicantName ||
+                          (item.applicantName ?? '').replace('[SUPPORT CALL] ', '') ||
                           item.organisationProfile?.tradeName ||
                           item.buyerProfile?.contactName ||
                           'Unnamed Applicant';
@@ -395,18 +571,47 @@ export default function VerificationOfficerDashboardPage() {
                             }`}
                           >
                             <td className="px-4 py-3">
-                              <p className="font-medium text-[var(--foreground)]">{displayName}</p>
-                              <p className="text-xs text-[var(--muted-foreground)]">{location}</p>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {isTicket ? (
+                                  <Badge variant="rejected" className="font-mono text-[10px]">
+                                    {ticketCode}
+                                  </Badge>
+                                ) : null}
+                                <p className="font-medium text-[var(--foreground)]">{displayName}</p>
+                              </div>
+                              <p className="mt-0.5 text-xs text-[var(--muted-foreground)]">
+                                {isTicket
+                                  ? item.officerNotes || location
+                                  : location}
+                              </p>
                             </td>
                             <td className="px-3 py-3 text-xs text-[var(--muted-foreground)]">
-                              {formatSubjectType(item.subjectType)}
+                              {isTicket ? '☎️ Support Ticket' : formatSubjectType(item.subjectType)}
                             </td>
                             <td className="px-3 py-3 text-xs font-medium">{item.documents.length}</td>
                             <td className="px-3 py-3">
                               <Badge variant={caseBadge.variant}>{caseBadge.label}</Badge>
                             </td>
                             <td className="px-3 py-3">
-                              <Badge variant={eligBadge.variant}>{eligBadge.label}</Badge>
+                              {isTicket ? (
+                                <Badge
+                                  variant={
+                                    item.submissionStatus === 'APPROVED'
+                                      ? 'verified'
+                                      : item.submissionStatus === 'REJECTED'
+                                        ? 'rejected'
+                                        : 'draft'
+                                  }
+                                >
+                                  {item.submissionStatus === 'APPROVED'
+                                    ? 'Resolved'
+                                    : item.submissionStatus === 'MORE_INFO_REQUESTED'
+                                      ? 'Waiting Reply'
+                                      : 'Needs Callback'}
+                                </Badge>
+                              ) : (
+                                <Badge variant={eligBadge.variant}>{eligBadge.label}</Badge>
+                              )}
                             </td>
                           </tr>
                         );
@@ -462,6 +667,61 @@ export default function VerificationOfficerDashboardPage() {
                 </p>
               ) : (
                 <>
+                  {/* Dedicated Support Ticket & Direct Farmer Reach Bar */}
+                  {isSupportTicketCase(selectedCase) ? (
+                    <div className="space-y-3 rounded-lg border border-amber-300 bg-amber-50/70 p-3.5 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 font-semibold text-amber-950">
+                          <LifeBuoy className="h-4 w-4 text-amber-700" />
+                          Support Ticket {formatTicketCode(selectedCase.id)}
+                        </span>
+                        <Badge variant="draft">Farmer Callback Request</Badge>
+                      </div>
+                      <p className="text-sm font-medium text-zinc-900">
+                        {selectedCase.officerNotes ||
+                          selectedCase.documents[0]?.fileName ||
+                          'Farmer requested executive support assistance.'}
+                      </p>
+                      {extractPhoneFromCase(selectedCase) ? (
+                        <div className="flex flex-wrap gap-2 pt-1">
+                          <a href={`tel:${extractPhoneFromCase(selectedCase)}`}>
+                            <Button type="button" size="sm" variant="outline">
+                              <PhoneCall className="mr-1.5 h-3.5 w-3.5" />
+                              Call {extractPhoneFromCase(selectedCase)}
+                            </Button>
+                          </a>
+                          <Link
+                            href={`/chats?phone=${encodeURIComponent(
+                              extractPhoneFromCase(selectedCase)!,
+                            )}`}
+                          >
+                            <Button type="button" size="sm">
+                              <MessageSquare className="mr-1.5 h-3.5 w-3.5" />
+                              Open WhatsApp Chat
+                            </Button>
+                          </Link>
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : selectedCase.subjectType === 'FARMER' &&
+                    extractPhoneFromCase(selectedCase) ? (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--border)] bg-[var(--accent)]/40 p-2.5 text-xs">
+                      <span>
+                        Farmer Phone: <strong>{extractPhoneFromCase(selectedCase)}</strong>
+                      </span>
+                      <Link
+                        href={`/chats?phone=${encodeURIComponent(
+                          extractPhoneFromCase(selectedCase)!,
+                        )}`}
+                      >
+                        <Button type="button" size="sm" variant="outline">
+                          <MessageSquare className="mr-1.5 h-3.5 w-3.5" />
+                          Read Farmer Chat
+                        </Button>
+                      </Link>
+                    </div>
+                  ) : null}
+
                   {/* Buyer Profile Details */}
                   {selectedCase.buyerProfile ? (
                     <div className="space-y-2 rounded-md bg-[var(--muted)]/60 p-3">
@@ -588,12 +848,34 @@ export default function VerificationOfficerDashboardPage() {
 
                   <Separator />
 
-                  {/* Officer Decision Form */}
+                  {/* Officer / Support Decision Form */}
                   <div className="space-y-3">
+                    {isSupportTicketCase(selectedCase) ? (
+                      <div className="space-y-1.5">
+                        <p className="text-[11px] font-medium text-[var(--muted-foreground)]">
+                          Quick Resolution Notes:
+                        </p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {SUPPORT_QUICK_NOTES.map((snippet) => (
+                            <button
+                              key={snippet}
+                              type="button"
+                              onClick={() => setNotes(snippet)}
+                              className="rounded-md border border-[var(--border)] bg-[var(--muted)]/50 px-2 py-1 text-[11px] text-left hover:bg-[var(--accent)] cursor-pointer"
+                            >
+                              + {snippet}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    ) : null}
+
                     <div className="space-y-1.5">
                       <Label htmlFor="officerReviewNotes" className="flex items-center gap-1.5">
                         <ShieldAlert className="h-3.5 w-3.5 text-[var(--primary)]" aria-hidden="true" />
-                        Officer Review Notes / Decision Reason
+                        {isSupportTicketCase(selectedCase)
+                          ? 'Support Resolution Message (Sent to Farmer on WhatsApp)'
+                          : 'Officer Review Notes / Decision Reason'}
                       </Label>
                       <textarea
                         id="officerReviewNotes"
@@ -601,7 +883,11 @@ export default function VerificationOfficerDashboardPage() {
                         rows={3}
                         value={notes}
                         onChange={(e) => setNotes(e.target.value)}
-                        placeholder="Add verification observations, missing document instructions, or rejection reason..."
+                        placeholder={
+                          isSupportTicketCase(selectedCase)
+                            ? 'Write resolution summary or instructions for the farmer...'
+                            : 'Add verification observations, missing document instructions, or rejection reason...'
+                        }
                         className="w-full rounded-md border border-[var(--input)] bg-[var(--card)] px-3 py-2 text-sm text-[var(--foreground)] placeholder:text-[var(--muted-foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
                       />
                     </div>
@@ -613,7 +899,11 @@ export default function VerificationOfficerDashboardPage() {
                         data-testid="approve-case-button"
                         onClick={() => void handleDecision('APPROVED')}
                       >
-                        Approve Buyer
+                        {isSupportTicketCase(selectedCase)
+                          ? 'Resolve & Notify'
+                          : selectedCase.subjectType === 'FARMER'
+                            ? 'Approve Farmer'
+                            : 'Approve Buyer'}
                       </Button>
                       <Button
                         type="button"
@@ -622,7 +912,9 @@ export default function VerificationOfficerDashboardPage() {
                         data-testid="request-info-case-button"
                         onClick={() => void handleDecision('MORE_INFO_REQUESTED')}
                       >
-                        Request More Info
+                        {isSupportTicketCase(selectedCase)
+                          ? 'Ask Follow-Up'
+                          : 'Request More Info'}
                       </Button>
                       <Button
                         type="button"
@@ -631,7 +923,7 @@ export default function VerificationOfficerDashboardPage() {
                         data-testid="reject-case-button"
                         onClick={() => void handleDecision('REJECTED')}
                       >
-                        Reject
+                        {isSupportTicketCase(selectedCase) ? 'Close Ticket' : 'Reject'}
                       </Button>
                     </div>
                   </div>

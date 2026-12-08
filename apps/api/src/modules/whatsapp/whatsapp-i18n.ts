@@ -851,6 +851,96 @@ export function buildFarmerVerificationDecisionWhatsAppReply(
   };
 }
 
+export function buildFarmerSupportTicketDecisionWhatsAppReply(
+  locale: DemoWhatsAppLocale,
+  params: {
+    ticketId: string;
+    farmerName: string;
+    decision: 'APPROVED' | 'MORE_INFO_REQUESTED' | 'REJECTED';
+    notes?: string | null;
+  },
+): { text: string; buttons: EngineButton[] } {
+  const shortId = `#SUP-${params.ticketId.slice(-6).toUpperCase()}`;
+  const noteLine = params.notes?.trim()
+    ? `\n• *${locale === 'hi' ? 'सहायता टीम नोट' : locale === 'kn' ? 'ಸಹಾಯ ತಂಡದ ಸೂಚನೆ' : 'Support Team Note'}:* ${params.notes.trim()}`
+    : '';
+
+  if (params.decision === 'APPROVED') {
+    if (locale === 'hi') {
+      return {
+        text:
+          `✅ *सहायता टिकट हल हो गया (${shortId})*\n` +
+          `नमस्ते ${params.farmerName} जी, हमारे सहायता कार्यकारी ने आपका अनुरोध हल कर दिया है।${noteLine}\n\n` +
+          `आप नीचे से अपनी फसल सूची या पिछला चरण जारी रख सकते हैं:`,
+        buttons: [
+          { label: '↩️ पिछला चरण जारी रखें', action: 'SUPPORT_RESUME' },
+          { label: '🌾 नई फसल बेचें', action: 'REAL_START_LISTING' },
+        ],
+      };
+    }
+    if (locale === 'kn') {
+      return {
+        text:
+          `✅ *ಸಹಾಯ ಟಿಕೆಟ್ ಪರಿಹಾರವಾಗಿದೆ (${shortId})*\n` +
+          `ನಮಸ್ಕಾರ ${params.farmerName}, ನಮ್ಮ ಸಹಾಯ ತಂಡವು ನಿಮ್ಮ ವಿನಂತಿಯನ್ನು ಪರಿಹರಿಸಿದೆ.${noteLine}\n\n` +
+          `ನೀವು ಕೆಳಗಿನಿಂದ ನಿಮ್ಮ ಬೆಳೆ ಪಟ್ಟಿಯನ್ನು ಮುಂದುವರಿಸಬಹುದು:`,
+        buttons: [
+          { label: '↩️ ಹಿಂದಿನ ಹಂತ ಮುಂದುವರಿಸಿ', action: 'SUPPORT_RESUME' },
+          { label: '🌾 ಬೆಳೆ ಪಟ್ಟಿ ಮಾಡಿ', action: 'REAL_START_LISTING' },
+        ],
+      };
+    }
+    return {
+      text:
+        `✅ *Support Ticket Resolved (${shortId})*\n` +
+        `Hello ${params.farmerName}, our support team has resolved your request.${noteLine}\n\n` +
+        `You can continue right where you left off below:`,
+      buttons: [
+        { label: '↩️ Resume Previous Step', action: 'SUPPORT_RESUME' },
+        { label: '🌾 List New Crop', action: 'REAL_START_LISTING' },
+      ],
+    };
+  }
+
+  if (params.decision === 'MORE_INFO_REQUESTED') {
+    if (locale === 'hi') {
+      return {
+        text:
+          `💬 *सहायता टिकट पर जवाब (${shortId})*\n` +
+          `हमारे सहायता कार्यकारी को थोड़ा और विवरण चाहिए।${noteLine}\n\n` +
+          `कृपया यहीं व्हाट्सएप संदेश में लिखकर भेजें।`,
+        buttons: [{ label: '↩️ पिछला चरण जारी रखें', action: 'SUPPORT_RESUME' }],
+      };
+    }
+    if (locale === 'kn') {
+      return {
+        text:
+          `💬 *ಸಹಾಯ ಟಿಕೆಟ್ ಮಾಹಿತಿ (${shortId})*\n` +
+          `ನಮ್ಮ ಸಹಾಯ ತಂಡಕ್ಕೆ ಹೆಚ್ಚಿನ ವಿವರ ಬೇಕಾಗಿದೆ.${noteLine}\n\n` +
+          `ದಯವಿಟ್ಟು ಇದೇ ವಾಟ್ಸಾಪ್ ಚಾಟ್‌ನಲ್ಲಿ ಉತ್ತರಿಸಿ.`,
+        buttons: [{ label: '↩️ ಹಿಂದಿನ ಹಂತ ಮುಂದುವರಿಸಿ', action: 'SUPPORT_RESUME' }],
+      };
+    }
+    return {
+      text:
+        `💬 *Support Ticket Update (${shortId})*\n` +
+        `Our support team needs a bit more detail to help you.${noteLine}\n\n` +
+        `Please reply directly in this WhatsApp chat.`,
+      buttons: [{ label: '↩️ Resume Previous Step', action: 'SUPPORT_RESUME' }],
+    };
+  }
+
+  return {
+    text:
+      locale === 'hi'
+        ? `ℹ️ *सहायता टिकट बंद (${shortId})*${noteLine}`
+        : locale === 'kn'
+          ? `ℹ️ *ಸಹಾಯ ಟಿಕೆಟ್ ಮುಚ್ಚಲಾಗಿದೆ (${shortId})*${noteLine}`
+          : `ℹ️ *Support Ticket Closed (${shortId})*${noteLine}`,
+    buttons: [getCustomerSupportButton(locale)],
+  };
+}
+
 export function getCustomerSupportButton(locale: DemoWhatsAppLocale): EngineButton {
   return {
     label:

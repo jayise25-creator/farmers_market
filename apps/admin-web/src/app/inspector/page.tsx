@@ -1,13 +1,16 @@
 'use client';
 
 import * as React from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   Camera,
   CheckCircle2,
   Copy,
   FileCheck2,
+  LifeBuoy,
   MessageSquare,
+  PhoneCall,
   RefreshCw,
   Send,
   ShieldCheck,
@@ -71,6 +74,7 @@ export default function InspectorAndCoordinatorPage() {
   >({});
   const [cropNotes, setCropNotes] = React.useState<Record<string, string>>({});
   const [kycNotes, setKycNotes] = React.useState<Record<string, string>>({});
+  const [kycSubFilter, setKycSubFilter] = React.useState<'ALL' | 'SUPPORT' | 'KYC'>('ALL');
 
   // Real WhatsApp Tester State
   const [testPhone, setTestPhone] = React.useState('+919845012345');
@@ -562,19 +566,94 @@ export default function InspectorAndCoordinatorPage() {
               </Card>
             </div>
 
-            {data.kycQueue.map((kyc) => (
-              <Card key={kyc.id}>
+            {data.kycQueue.filter((item) => {
+              const isSupport =
+                item.type === 'MOBILE' ||
+                Boolean(item.applicantName?.startsWith('[SUPPORT CALL]'));
+              if (kycSubFilter === 'SUPPORT') return isSupport;
+              if (kycSubFilter === 'KYC') return !isSupport;
+              return true;
+            }).length > 0 || data.kycQueue.length > 0 ? (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap gap-1.5">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={kycSubFilter === 'ALL' ? 'default' : 'outline'}
+                    onClick={() => setKycSubFilter('ALL')}
+                  >
+                    All ({data.kycQueue.length})
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={kycSubFilter === 'SUPPORT' ? 'default' : 'outline'}
+                    onClick={() => setKycSubFilter('SUPPORT')}
+                  >
+                    <LifeBuoy className="mr-1.5 h-3.5 w-3.5" />
+                    Support Tickets (
+                    {
+                      data.kycQueue.filter(
+                        (k) =>
+                          k.type === 'MOBILE' ||
+                          Boolean(k.applicantName?.startsWith('[SUPPORT CALL]')),
+                      ).length
+                    }
+                    )
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={kycSubFilter === 'KYC' ? 'default' : 'outline'}
+                    onClick={() => setKycSubFilter('KYC')}
+                  >
+                    KYC Verifications (
+                    {
+                      data.kycQueue.filter(
+                        (k) =>
+                          k.type !== 'MOBILE' &&
+                          !k.applicantName?.startsWith('[SUPPORT CALL]'),
+                      ).length
+                    }
+                    )
+                  </Button>
+                </div>
+                <Link href="/verification?tab=SUPPORT">
+                  <Button type="button" size="sm" variant="outline">
+                    Open Full Verification &amp; Ticket Desk
+                  </Button>
+                </Link>
+              </div>
+            ) : null}
+
+            {data.kycQueue
+              .filter((kyc) => {
+                const isSupport =
+                  kyc.type === 'MOBILE' ||
+                  Boolean(kyc.applicantName?.startsWith('[SUPPORT CALL]'));
+                if (kycSubFilter === 'SUPPORT') return isSupport;
+                if (kycSubFilter === 'KYC') return !isSupport;
+                return true;
+              })
+              .map((kyc) => {
+              const isSupport =
+                kyc.type === 'MOBILE' ||
+                Boolean(kyc.applicantName?.startsWith('[SUPPORT CALL]'));
+              const ticketCode = `#SUP-${kyc.id.slice(-6).toUpperCase()}`;
+              const phoneMatch = (kyc.applicantName ?? '').match(/(\+?\d{10,14})/)?.[1] ??
+                kyc.documents.find((d) => /^\+?\d{10,15}$/.test(d.documentNumber ?? ''))?.documentNumber;
+              return (
+              <Card key={kyc.id} className={isSupport ? 'border-amber-300 bg-amber-50/20' : undefined}>
                 <CardHeader className="pb-2">
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div>
                       <CardTitle className="flex flex-wrap items-center gap-2 text-base">
                         <UserCheck className="h-4 w-4 text-[var(--primary)]" />
-                        <span>{kyc.applicantName ?? 'Buyer / Farmer Applicant'}</span>
+                        <span>{(kyc.applicantName ?? 'Buyer / Farmer Applicant').replace('[SUPPORT CALL] ', '')}</span>
                         {kyc.subjectType === 'FARMER' ? (
-                          <Badge variant="secondary" className="text-[10px]">
-                            {kyc.type === 'MOBILE' ||
-                            kyc.applicantName?.startsWith('[SUPPORT CALL]')
-                              ? '☎️ Customer Support Call Requested'
+                          <Badge variant={isSupport ? 'rejected' : 'secondary'} className="text-[10px]">
+                            {isSupport
+                              ? `☎️ Support Ticket ${ticketCode}`
                               : 'WhatsApp Farmer Verification'}
                           </Badge>
                         ) : null}
@@ -585,17 +664,35 @@ export default function InspectorAndCoordinatorPage() {
                         {kyc.mandiLicense ? ` • Mandi Lic: ${kyc.mandiLicense}` : ''}
                       </CardDescription>
                     </div>
-                    <Badge
-                      variant={
-                        kyc.submissionStatus === 'APPROVED'
-                          ? 'verified'
-                          : kyc.submissionStatus === 'REJECTED'
-                            ? 'rejected'
-                            : 'pendingVerification'
-                      }
-                    >
-                      {kyc.submissionStatus}
-                    </Badge>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {phoneMatch ? (
+                        <Link href={`/chats?phone=${encodeURIComponent(phoneMatch)}`}>
+                          <Button type="button" size="sm" variant="outline">
+                            <MessageSquare className="mr-1 h-3 w-3" />
+                            Read Chat
+                          </Button>
+                        </Link>
+                      ) : null}
+                      {phoneMatch ? (
+                        <a href={`tel:${phoneMatch}`}>
+                          <Button type="button" size="sm" variant="outline">
+                            <PhoneCall className="mr-1 h-3 w-3" />
+                            Call
+                          </Button>
+                        </a>
+                      ) : null}
+                      <Badge
+                        variant={
+                          kyc.submissionStatus === 'APPROVED'
+                            ? 'verified'
+                            : kyc.submissionStatus === 'REJECTED'
+                              ? 'rejected'
+                              : 'pendingVerification'
+                        }
+                      >
+                        {kyc.submissionStatus}
+                      </Badge>
+                    </div>
                   </div>
                 </CardHeader>
                 <CardContent className="space-y-3 text-xs">
@@ -615,12 +712,18 @@ export default function InspectorAndCoordinatorPage() {
 
                   <div className="space-y-1">
                     <Label htmlFor={`kyc-note-${kyc.id}`} className="text-xs">
-                      Coordinator / KYC Officer Notes
+                      {isSupport
+                        ? 'Support Ticket Resolution Notes (Sent to Farmer on WhatsApp)'
+                        : 'Coordinator / KYC Officer Notes'}
                     </Label>
                     <Textarea
                       id={`kyc-note-${kyc.id}`}
                       rows={2}
-                      placeholder="Add verification notes or specify documents required..."
+                      placeholder={
+                        isSupport
+                          ? 'Describe how you helped the farmer or next steps...'
+                          : 'Add verification notes or specify documents required...'
+                      }
                       value={kycNotes[kyc.id] ?? kyc.officerNotes ?? ''}
                       onChange={(e) =>
                         setKycNotes((prev) => ({
@@ -638,9 +741,11 @@ export default function InspectorAndCoordinatorPage() {
                       disabled={busyId !== null}
                       onClick={() => void handleKycDecision(kyc.id, 'APPROVED')}
                     >
-                      {kyc.subjectType === 'FARMER'
-                        ? 'Approve & Notify Farmer on WhatsApp'
-                        : 'Approve KYC'}
+                      {isSupport
+                        ? 'Resolve Ticket & Notify Farmer on WhatsApp'
+                        : kyc.subjectType === 'FARMER'
+                          ? 'Approve Farmer & Notify WhatsApp'
+                          : 'Approve KYC'}
                     </Button>
                     <Button
                       size="sm"
@@ -650,7 +755,7 @@ export default function InspectorAndCoordinatorPage() {
                         void handleKycDecision(kyc.id, 'MORE_INFO_REQUESTED')
                       }
                     >
-                      Request More Info
+                      {isSupport ? 'Ask Follow-Up' : 'Request More Info'}
                     </Button>
                     <Button
                       size="sm"
@@ -659,12 +764,13 @@ export default function InspectorAndCoordinatorPage() {
                       onClick={() => void handleKycDecision(kyc.id, 'REJECTED')}
                       className="border-rose-300 text-rose-800 hover:bg-rose-50"
                     >
-                      Reject
+                      {isSupport ? 'Close Ticket' : 'Reject'}
                     </Button>
                   </div>
                 </CardContent>
               </Card>
-            ))}
+            );
+            })}
           </div>
         ) : (
           /* TAB 3: REAL META WHATSAPP CLOUD API SETUP & LIVE MONITOR */

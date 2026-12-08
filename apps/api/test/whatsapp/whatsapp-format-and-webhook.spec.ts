@@ -545,6 +545,32 @@ describe('Meta WhatsApp Cloud API formatting, HMAC signature, and webhook verifi
         text: expect.stringContaining('Verified'),
       }),
     );
+
+    // Resolving a MOBILE Customer Support ticket sends a tailored Support Ticket notification
+    mockDemoService.decideVerificationCase.mockResolvedValueOnce({
+      id: 'sup-ticket-abc123',
+      type: VerificationType.MOBILE,
+      subjectType: VerificationSubjectType.FARMER,
+      subjectUserId: 'farmer-user-1',
+      applicantName: '[SUPPORT CALL] Ramesh Gowda (+918260689877)',
+      submissionStatus: VerificationSubmissionStatus.APPROVED,
+      officerNotes: 'Called farmer and resolved pincode question.',
+    });
+
+    await marketplace.decideKycCaseAsInspector({
+      caseId: 'sup-ticket-abc123',
+      decision: 'APPROVED',
+      officerNotes: 'Called farmer and resolved pincode question.',
+      inspectorUserId: 'inspector-1',
+    });
+
+    expect(sendAndRecord).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        toPhone: '+91 82606 89877',
+        locale: 'hi',
+        text: expect.stringContaining('#SUP-ABC123'),
+      }),
+    );
   });
 
   it('normalizes 10-digit Indian mobile numbers and resets an existing user to Step 1/3 onboarding', async () => {
