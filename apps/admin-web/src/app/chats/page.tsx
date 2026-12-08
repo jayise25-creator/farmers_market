@@ -5,6 +5,9 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   ArrowDown,
+  Check,
+  CheckCheck,
+  CornerDownLeft,
   Eye,
   EyeOff,
   LifeBuoy,
@@ -20,13 +23,6 @@ import { AppShell } from '@/components/app-shell';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Textarea } from '@/components/ui/textarea';
@@ -46,23 +42,39 @@ const EXECUTIVE_QUICK_REPLIES = [
   'Please send a clear, sunlit photo or short video of your crop for quality verification.',
 ];
 
+function normalizePhoneDigits(phone: string): string {
+  const digits = phone.replace(/[^\d]/g, '');
+  return digits.length > 10 && digits.startsWith('91') ? digits : digits;
+}
+
+function getInitials(name: string): string {
+  const parts = name
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (parts.length === 0) return 'FM';
+  if (parts.length === 1) return parts[0]!.slice(0, 2).toUpperCase();
+  return `${parts[0]![0] ?? ''}${parts[1]![0] ?? ''}`.toUpperCase();
+}
+
 function formatDayLabel(iso: string): string {
   const dt = new Date(iso);
   if (Number.isNaN(dt.getTime())) return '';
   const today = new Date();
   const yesterday = new Date();
   yesterday.setDate(today.getDate() - 1);
-  if (dt.toDateString() === today.toDateString()) return 'Today';
-  if (dt.toDateString() === yesterday.toDateString()) return 'Yesterday';
-  return dt.toLocaleDateString(undefined, {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-  });
+  if (dt.toDateString() === today.toDateString()) return 'TODAY';
+  if (dt.toDateString() === yesterday.toDateString()) return 'YESTERDAY';
+  return dt
+    .toLocaleDateString(undefined, {
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+    })
+    .toUpperCase();
 }
 
 function renderInlineFormatting(text: string): React.ReactNode {
-  // Parse WhatsApp *bold* and _italic_ markers into crisp readable elements
   const parts = text.split(/(\*[^*\n]+\*|_[^_\n]+_)/g);
   return parts.map((part, idx) => {
     if (part.startsWith('*') && part.endsWith('*') && part.length > 2) {
@@ -108,9 +120,9 @@ export default function AdminAllChatsPage() {
   const [filter, setFilter] = React.useState<'ALL' | 'ONBOARDING' | 'SUPPORT' | 'LISTING'>('ALL');
   const [replyText, setReplyText] = React.useState('');
 
-  // Reader ergonomics controls
+  // WhatsApp Web Reader ergonomics
   const [comfortableText, setComfortableText] = React.useState(true);
-  const [showButtonChips, setShowButtonChips] = React.useState(false);
+  const [showButtonChips, setShowButtonChips] = React.useState(true);
   const [farmerOnlyFilter, setFarmerOnlyFilter] = React.useState(false);
   const [autoSync, setAutoSync] = React.useState(true);
 
@@ -142,11 +154,23 @@ export default function AdminAllChatsPage() {
       setChats(res.chats);
 
       setSelectedPhone((prev) => {
-        if (prev && res.chats.some((c) => c.phoneNumber === prev)) return prev;
+        if (prev) {
+          const prevDigits = normalizePhoneDigits(prev);
+          const matchedPrev = res.chats.find(
+            (c) => normalizePhoneDigits(c.phoneNumber) === prevDigits,
+          );
+          if (matchedPrev) return matchedPrev.phoneNumber;
+        }
         if (typeof window !== 'undefined') {
           const fromQuery = new URLSearchParams(window.location.search).get('phone');
-          if (fromQuery && res.chats.some((c) => c.phoneNumber === fromQuery)) {
-            return fromQuery;
+          if (fromQuery) {
+            const qDigits = normalizePhoneDigits(fromQuery);
+            const matchedQuery = res.chats.find(
+              (c) =>
+                normalizePhoneDigits(c.phoneNumber) === qDigits ||
+                normalizePhoneDigits(c.phoneNumber).endsWith(qDigits.slice(-10)),
+            );
+            if (matchedQuery) return matchedQuery.phoneNumber;
           }
         }
         return res.chats[0]?.phoneNumber ?? null;
@@ -177,7 +201,12 @@ export default function AdminAllChatsPage() {
     return () => clearInterval(timer);
   }, [autoSync, loadChats]);
 
-  const activeChat = chats.find((c) => c.phoneNumber === selectedPhone) ?? null;
+  const activeChat =
+    chats.find(
+      (c) =>
+        selectedPhone &&
+        normalizePhoneDigits(c.phoneNumber) === normalizePhoneDigits(selectedPhone),
+    ) ?? null;
 
   const visibleMessages: AdminChatMessage[] = React.useMemo(() => {
     if (!activeChat) return [];
@@ -189,9 +218,9 @@ export default function AdminAllChatsPage() {
     chatBottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [selectedPhone, visibleMessages.length]);
 
-  async function handleSendDirectReply(event: React.FormEvent) {
-    event.preventDefault();
-    if (!activeChat || !replyText.trim()) return;
+  async function handleSendDirectReply(event?: React.FormEvent) {
+    event?.preventDefault();
+    if (!activeChat || !replyText.trim() || busyAction !== null) return;
     setBusyAction('SEND');
     setError(null);
     setNotice(null);
@@ -222,7 +251,7 @@ export default function AdminAllChatsPage() {
   }
 
   async function handleResetChatUser() {
-    if (!activeChat) return;
+    if (!activeChat || busyAction !== null) return;
     setBusyAction('RESET');
     setError(null);
     setNotice(null);
@@ -266,18 +295,19 @@ export default function AdminAllChatsPage() {
       }
     >
       <div className="space-y-4">
+        {/* Title Row */}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight">
-              <MessageSquare className="h-6 w-6 text-[var(--primary)]" />
-              All Farmer Chats — Reader &amp; Executive Support Console
+              <MessageSquare className="h-6 w-6 text-[#008069]" />
+              Farmer WhatsApp Command Center — Per-Number Tabs
             </h1>
             <p className="text-sm text-[var(--muted-foreground)]">
-              Read clean farmer WhatsApp conversations with formatted text, spot open Support Tickets, call farmers, or reply directly.
+              Every unique farmer phone number has its own WhatsApp tab below. Click any tab to open the full live WhatsApp Web conversation, reply directly, or inspect support blockers.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <Badge variant="verified">{chats.length} Conversations</Badge>
+            <Badge variant="verified">{chats.length} Unique Farmer Numbers</Badge>
             <Link href="/verification?tab=SUPPORT">
               <Button type="button" variant="outline" size="sm">
                 <LifeBuoy className="mr-1.5 h-3.5 w-3.5" />
@@ -287,40 +317,63 @@ export default function AdminAllChatsPage() {
           </div>
         </div>
 
-        {/* Search & Filters */}
-        <Card>
-          <CardContent className="flex flex-wrap items-center justify-between gap-3 pt-4">
-            <div className="relative min-w-[240px] flex-1">
-              <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-[var(--muted-foreground)]" />
-              <Input
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search farmer name, phone number, city, or message text..."
-                className="pl-8 text-sm"
-              />
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {(
-                [
-                  { id: 'ALL', label: 'All Chats' },
-                  { id: 'SUPPORT', label: '☎️ Needs Support' },
-                  { id: 'ONBOARDING', label: '👤 Onboarding' },
-                  { id: 'LISTING', label: '🌾 Crop Drafts' },
-                ] as const
-              ).map((tab) => (
-                <Button
-                  key={tab.id}
+        {/* Dedicated Horizontal Phone Number Tabs Strip */}
+        {!loading && chats.length > 0 ? (
+          <div
+            role="tablist"
+            aria-label="Unique farmer phone number tabs"
+            data-testid="farmer-phone-tabs"
+            className="flex items-center gap-2 overflow-x-auto rounded-xl border border-[var(--border)] bg-[var(--card)] p-2 shadow-xs"
+          >
+            {chats.map((chat) => {
+              const digits = normalizePhoneDigits(chat.phoneNumber);
+              const isActive =
+                activeChat !== null &&
+                normalizePhoneDigits(activeChat.phoneNumber) === digits;
+              return (
+                <button
+                  key={chat.phoneNumber}
                   type="button"
-                  size="sm"
-                  variant={filter === tab.id ? 'default' : 'outline'}
-                  onClick={() => setFilter(tab.id)}
+                  role="tab"
+                  aria-selected={isActive}
+                  data-testid={`phone-tab-${digits}`}
+                  onClick={() => setSelectedPhone(chat.phoneNumber)}
+                  className={`flex shrink-0 items-center gap-2.5 rounded-lg border px-3 py-2 text-left transition cursor-pointer ${
+                    isActive
+                      ? 'border-[#008069] bg-[#E7FCEB] text-[#075E54] shadow-xs ring-1 ring-[#008069]/30'
+                      : 'border-transparent bg-[var(--muted)]/50 text-[var(--foreground)] hover:border-[var(--border)] hover:bg-[var(--muted)]'
+                  }`}
                 >
-                  {tab.label}
-                </Button>
-              ))}
-            </div>
-          </CardContent>
-        </Card>
+                  <span
+                    className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
+                      isActive
+                        ? 'bg-[#008069] text-white'
+                        : 'bg-[#1f5e3b]/15 text-[#1f5e3b]'
+                    }`}
+                  >
+                    {getInitials(chat.farmerName)}
+                  </span>
+                  <span className="min-w-0">
+                    <span className="flex items-center gap-1.5 text-xs font-semibold">
+                      <span className="font-mono">{chat.phoneNumber}</span>
+                      {chat.hasPendingSupport ? (
+                        <span
+                          title="Open Support Ticket"
+                          className="inline-flex h-4 items-center rounded-full bg-rose-600 px-1.5 text-[10px] font-bold text-white"
+                        >
+                          ☎️ Support
+                        </span>
+                      ) : null}
+                    </span>
+                    <span className="block truncate text-[11px] opacity-80">
+                      {chat.farmerName} • {chat.messages.length} msgs
+                    </span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
 
         {error ? (
           <Alert variant="destructive">
@@ -330,371 +383,463 @@ export default function AdminAllChatsPage() {
 
         {notice ? (
           <Alert variant="success">
-            <AlertTitle>Admin Chat Action</AlertTitle>
+            <AlertTitle>WhatsApp Update</AlertTitle>
             <AlertDescription>{notice}</AlertDescription>
           </Alert>
         ) : null}
 
         {loading ? (
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-            <Skeleton className="h-[580px] rounded-xl lg:col-span-4" />
-            <Skeleton className="h-[580px] rounded-xl lg:col-span-8" />
-          </div>
+          <Skeleton className="h-[640px] w-full rounded-xl" />
         ) : (
-          <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-12">
-            {/* Left Thread List */}
-            <Card className="lg:col-span-4">
-              <CardHeader className="pb-2">
-                <CardTitle className="text-sm">
-                  Farmer Conversations ({chats.length})
-                </CardTitle>
-                <CardDescription className="text-xs">
-                  Click any farmer to open full readable transcript.
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="max-h-[680px] space-y-2 overflow-y-auto text-xs">
+          /* Authentic Split WhatsApp Web Container */
+          <div className="grid grid-cols-1 overflow-hidden rounded-xl border border-zinc-300 bg-white shadow-sm lg:h-[640px] lg:grid-cols-12">
+            {/* LEFT PANE: WhatsApp Contacts & Search Sidebar */}
+            <aside className="flex flex-col border-b border-zinc-200 bg-white lg:col-span-4 lg:border-b-0 lg:border-r lg:h-[640px]">
+              {/* WhatsApp Left Top Header */}
+              <div className="flex items-center justify-between bg-[#008069] px-4 py-3 text-white">
+                <div className="flex items-center gap-2.5">
+                  <span className="flex h-9 w-9 items-center justify-center rounded-full bg-white/20 text-sm font-bold">
+                    WA
+                  </span>
+                  <div>
+                    <p className="text-sm font-semibold leading-tight">
+                      All Farmer Numbers
+                    </p>
+                    <p className="text-[11px] text-emerald-100">
+                      {chats.length} unique conversations
+                    </p>
+                  </div>
+                </div>
+                <Badge className="bg-white/20 text-white hover:bg-white/25 text-[10px]">
+                  Live Hub
+                </Badge>
+              </div>
+
+              {/* Search & Quick Filter Chips */}
+              <div className="space-y-2 border-b border-zinc-200 bg-[#F0F2F5] p-2.5">
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-zinc-500" />
+                  <Input
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Search phone number, farmer name, city..."
+                    className="h-9 rounded-lg border-zinc-200 bg-white pl-9 text-xs"
+                  />
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {(
+                    [
+                      { id: 'ALL', label: 'All' },
+                      { id: 'SUPPORT', label: '☎️ Support' },
+                      { id: 'ONBOARDING', label: '👤 Onboarding' },
+                      { id: 'LISTING', label: '🌾 Crops' },
+                    ] as const
+                  ).map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setFilter(tab.id)}
+                      className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
+                        filter === tab.id
+                          ? 'bg-[#008069] text-white'
+                          : 'bg-white text-zinc-700 hover:bg-zinc-100'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Scrollable Contact Rows */}
+              <div className="max-h-[340px] flex-1 divide-y divide-zinc-100 overflow-y-auto lg:max-h-none">
                 {chats.length === 0 ? (
-                  <p className="py-10 text-center text-[var(--muted-foreground)]">
-                    No WhatsApp threads match your current filter.
+                  <p className="px-4 py-12 text-center text-xs text-zinc-500">
+                    No farmer chats match your current search or filter.
                   </p>
                 ) : (
                   chats.map((chat) => {
+                    const digits = normalizePhoneDigits(chat.phoneNumber);
                     const lastMsg = chat.messages[chat.messages.length - 1];
-                    const selected = activeChat?.phoneNumber === chat.phoneNumber;
+                    const selected =
+                      activeChat !== null &&
+                      normalizePhoneDigits(activeChat.phoneNumber) === digits;
                     return (
                       <button
-                        key={chat.id}
+                        key={chat.phoneNumber}
                         type="button"
                         onClick={() => setSelectedPhone(chat.phoneNumber)}
-                        className={`w-full rounded-lg border p-3 text-left transition cursor-pointer ${
-                          selected
-                            ? 'border-[var(--primary)] bg-[var(--accent)]/60 shadow-xs'
-                            : 'border-[var(--border)] bg-[var(--card)] hover:bg-[var(--muted)]/50'
+                        className={`flex w-full items-start gap-3 px-3.5 py-3 text-left transition cursor-pointer ${
+                          selected ? 'bg-[#F0F2F5]' : 'bg-white hover:bg-[#F5F6F6]'
                         }`}
                       >
-                        <div className="flex items-start justify-between gap-1.5">
-                          <span className="text-sm font-semibold text-[var(--foreground)]">
-                            {chat.farmerName}
-                          </span>
-                          <div className="flex items-center gap-1">
-                            <Badge variant="notStarted" className="text-[10px]">
+                        <span className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#008069]/15 text-xs font-bold text-[#008069]">
+                          {getInitials(chat.farmerName)}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="truncate text-sm font-semibold text-zinc-900">
+                              {chat.farmerName}
+                            </p>
+                            <span className="shrink-0 text-[10px] text-zinc-500">
+                              {lastMsg
+                                ? new Date(lastMsg.createdAt).toLocaleTimeString([], {
+                                    hour: '2-digit',
+                                    minute: '2-digit',
+                                  })
+                                : ''}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between gap-1.5">
+                            <p className="font-mono text-[11px] font-medium text-[#008069]">
+                              {chat.phoneNumber}
+                            </p>
+                            <span className="rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] font-medium text-zinc-600">
                               {chat.preferredLocale.toUpperCase()}
-                            </Badge>
-                            <Badge variant="secondary" className="text-[10px]">
-                              {chat.messages.length} msg
-                            </Badge>
+                            </span>
+                          </div>
+                          {lastMsg ? (
+                            <p className="mt-1 line-clamp-1 text-xs text-zinc-600">
+                              {lastMsg.direction === 'OUTBOUND' ? '✓✓ ' : ''}
+                              {lastMsg.text.replace(/[*_]/g, '')}
+                            </p>
+                          ) : null}
+                          <div className="mt-1.5 flex flex-wrap gap-1">
+                            <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-900">
+                              {chat.currentStep}
+                            </span>
+                            {chat.hasPendingSupport ? (
+                              <span className="rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-semibold text-rose-800">
+                                ☎️ Open Ticket
+                              </span>
+                            ) : null}
                           </div>
                         </div>
-                        <p className="mt-0.5 font-mono text-[11px] text-[var(--muted-foreground)]">
-                          {chat.phoneNumber}
-                          {chat.location ? ` • ${chat.location}` : ''}
-                        </p>
-                        <div className="mt-1.5 flex flex-wrap gap-1">
-                          <Badge variant="draft" className="text-[10px]">
-                            {chat.currentStep}
-                          </Badge>
-                          {chat.hasPendingSupport ? (
-                            <Badge variant="rejected" className="text-[10px]">
-                              <PhoneCall className="mr-1 h-2.5 w-2.5" />
-                              {chat.openSupportCount > 0
-                                ? `${chat.openSupportCount} Support Ticket`
-                                : 'Needs Support'}
-                            </Badge>
-                          ) : null}
-                        </div>
-                        {lastMsg ? (
-                          <p className="mt-2 line-clamp-2 rounded bg-[var(--muted)]/60 px-2 py-1 text-xs leading-snug text-zinc-700">
-                            <span className="font-semibold">
-                              {lastMsg.direction === 'INBOUND' ? 'Farmer: ' : 'Bot/Admin: '}
-                            </span>
-                            {lastMsg.text.replace(/[*_]/g, '')}
-                          </p>
-                        ) : null}
                       </button>
                     );
                   })
                 )}
-              </CardContent>
-            </Card>
+              </div>
+            </aside>
 
-            {/* Right Active Conversation Detail + Reader Controls */}
-            <Card className="flex flex-col lg:col-span-8 lg:h-[750px]">
+            {/* RIGHT PANE: Real WhatsApp Web Conversation Interface */}
+            <section className="flex flex-col lg:col-span-8 lg:h-[640px]">
               {!activeChat ? (
-                <CardContent className="flex flex-1 items-center justify-center py-20 text-center text-sm text-[var(--muted-foreground)]">
-                  Select any farmer conversation on the left to read its full transcript cleanly.
-                </CardContent>
+                <div className="flex flex-1 flex-col items-center justify-center bg-[#EFEAE2] p-8 text-center">
+                  <div className="max-w-sm rounded-xl bg-white/95 p-6 shadow-xs">
+                    <MessageSquare className="mx-auto mb-2 h-8 w-8 text-[#008069]" />
+                    <p className="font-semibold text-zinc-900">
+                      Select a Phone Number Tab
+                    </p>
+                    <p className="mt-1 text-xs text-zinc-600">
+                      Choose any farmer phone number tab at the top or left to read and reply inside the live WhatsApp interface.
+                    </p>
+                  </div>
+                </div>
               ) : (
                 <>
-                  {/* Context & Reader Toolbar Header */}
-                  <CardHeader className="space-y-3 border-b border-[var(--border)] pb-3">
-                    <div className="flex flex-wrap items-start justify-between gap-2">
+                  {/* WhatsApp Emerald Chat Header */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 bg-[#008069] px-4 py-2.5 text-white">
+                    <div className="flex items-center gap-3">
+                      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white text-sm font-bold text-[#008069]">
+                        {getInitials(activeChat.farmerName)}
+                      </span>
                       <div>
-                        <CardTitle className="flex flex-wrap items-center gap-2 text-lg">
-                          <span>{activeChat.farmerName}</span>
-                          <span className="font-mono text-sm font-normal text-[var(--muted-foreground)]">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h2
+                            className="text-sm font-semibold sm:text-base"
+                            data-testid="active-whatsapp-header-name"
+                          >
+                            {activeChat.farmerName}
+                          </h2>
+                          <span
+                            className="rounded-full bg-white/20 px-2 py-0.5 font-mono text-[11px]"
+                            data-testid="active-whatsapp-header-phone"
+                          >
                             {activeChat.phoneNumber}
                           </span>
-                        </CardTitle>
-                        <CardDescription className="mt-1 flex flex-wrap items-center gap-2 text-xs">
-                          <span>
-                            Onboarding: <strong>{activeChat.onboardingStatus}</strong>
-                          </span>
-                          <span>•</span>
-                          <span>
-                            Step: <strong>{activeChat.currentStep}</strong>
-                          </span>
-                          {activeChat.location ? (
-                            <>
-                              <span>•</span>
-                              <span>Location: {activeChat.location}</span>
-                            </>
-                          ) : null}
-                          {activeChat.draftCrop ? (
-                            <>
-                              <span>•</span>
-                              <span>Crop Draft: {activeChat.draftCrop}</span>
-                            </>
-                          ) : null}
-                        </CardDescription>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <a href={`tel:${activeChat.phoneNumber}`}>
-                          <Button type="button" size="sm" variant="outline">
-                            <PhoneCall className="mr-1.5 h-3.5 w-3.5" />
-                            Call Farmer
-                          </Button>
-                        </a>
-                        {activeChat.hasPendingSupport ||
-                        activeChat.openSupportCount > 0 ||
-                        activeChat.openVerificationCount > 0 ? (
-                          <Link
-                            href={`/verification?tab=SUPPORT&search=${encodeURIComponent(
-                              activeChat.phoneNumber.replace(/^\+91/, ''),
-                            )}`}
-                          >
-                            <Button type="button" size="sm" variant="secondary">
-                              <LifeBuoy className="mr-1.5 h-3.5 w-3.5" />
-                              View Support / KYC Ticket
-                            </Button>
-                          </Link>
-                        ) : null}
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          disabled={busyAction !== null}
-                          onClick={() => void handleResetChatUser()}
-                        >
-                          <RotateCcw className="mr-1.5 h-3.5 w-3.5" />
-                          Reset Step 1/3
-                        </Button>
+                        </div>
+                        <p className="text-[11px] text-emerald-100">
+                          {activeChat.onboardingStatus} • {activeChat.currentStep}
+                          {activeChat.location ? ` • ${activeChat.location}` : ''}
+                          {activeChat.draftCrop ? ` • Crop: ${activeChat.draftCrop}` : ''}
+                        </p>
                       </div>
                     </div>
 
-                    {/* Reader Comfort Toolbar */}
-                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--border)] bg-[var(--muted)]/50 px-2.5 py-1.5">
-                      <div className="flex flex-wrap items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <a href={`tel:${activeChat.phoneNumber}`}>
                         <Button
                           type="button"
                           size="sm"
-                          variant={farmerOnlyFilter ? 'default' : 'outline'}
-                          onClick={() => setFarmerOnlyFilter((v) => !v)}
+                          variant="secondary"
+                          className="h-8 bg-white/15 text-white hover:bg-white/25 border-0"
                         >
-                          {farmerOnlyFilter
-                            ? '👤 Showing Farmer Messages Only'
-                            : `💬 All Messages (${activeChat.messages.length})`}
+                          <PhoneCall className="mr-1 h-3.5 w-3.5" />
+                          Call
                         </Button>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant={showButtonChips ? 'secondary' : 'outline'}
-                          onClick={() => setShowButtonChips((v) => !v)}
+                      </a>
+                      {activeChat.hasPendingSupport ||
+                      activeChat.openSupportCount > 0 ||
+                      activeChat.openVerificationCount > 0 ? (
+                        <Link
+                          href={`/verification?tab=SUPPORT&search=${encodeURIComponent(
+                            activeChat.phoneNumber.replace(/^\+91/, ''),
+                          )}`}
                         >
-                          {showButtonChips ? (
-                            <>
-                              <Eye className="mr-1 h-3.5 w-3.5" />
-                              Bot Buttons: Shown
-                            </>
-                          ) : (
-                            <>
-                              <EyeOff className="mr-1 h-3.5 w-3.5" />
-                              Bot Buttons: Hidden
-                            </>
-                          )}
-                        </Button>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant={comfortableText ? 'secondary' : 'outline'}
-                          onClick={() => setComfortableText((v) => !v)}
-                        >
-                          <Type className="mr-1 h-3.5 w-3.5" />
-                          {comfortableText ? 'Text: Large' : 'Text: Compact'}
-                        </Button>
-                      </div>
-
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="secondary"
+                            className="h-8 bg-amber-400 text-zinc-950 hover:bg-amber-300 border-0"
+                          >
+                            <LifeBuoy className="mr-1 h-3.5 w-3.5" />
+                            Support Ticket
+                          </Button>
+                        </Link>
+                      ) : null}
                       <Button
                         type="button"
                         size="sm"
-                        variant="ghost"
-                        onClick={() =>
-                          chatBottomRef.current?.scrollIntoView({ behavior: 'smooth' })
-                        }
+                        variant="secondary"
+                        disabled={busyAction !== null}
+                        onClick={() => void handleResetChatUser()}
+                        className="h-8 bg-white/15 text-white hover:bg-white/25 border-0"
                       >
-                        <ArrowDown className="mr-1 h-3.5 w-3.5" />
-                        Latest
+                        <RotateCcw className="mr-1 h-3.5 w-3.5" />
+                        Reset Step 1/3
                       </Button>
                     </div>
-                  </CardHeader>
+                  </div>
 
-                  {/* Scrollable Readable Message Area */}
-                  <CardContent className="flex flex-1 flex-col gap-3 overflow-hidden pt-3">
-                    <div className="flex-1 space-y-3 overflow-y-auto rounded-lg border border-[var(--border)] bg-[#ECE5DD]/75 p-4">
-                      {visibleMessages.length === 0 ? (
-                        <p className="py-12 text-center text-sm text-[var(--muted-foreground)]">
+                  {/* Reader Ergonomics Strip */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 bg-[#F0F2F5] px-3 py-1.5 text-xs">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setFarmerOnlyFilter((v) => !v)}
+                        className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
+                          farmerOnlyFilter
+                            ? 'bg-[#008069] text-white'
+                            : 'bg-white text-zinc-700 border border-zinc-200 hover:bg-zinc-50'
+                        }`}
+                      >
+                        {farmerOnlyFilter
+                          ? '👤 Farmer Messages Only'
+                          : `💬 Full Chat (${activeChat.messages.length})`}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowButtonChips((v) => !v)}
+                        className="inline-flex items-center gap-1 rounded-md border border-zinc-200 bg-white px-2.5 py-1 text-[11px] font-medium text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+                      >
+                        {showButtonChips ? (
+                          <>
+                            <Eye className="h-3 w-3" /> Buttons: Shown
+                          </>
+                        ) : (
+                          <>
+                            <EyeOff className="h-3 w-3" /> Buttons: Hidden
+                          </>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setComfortableText((v) => !v)}
+                        className="inline-flex items-center gap-1 rounded-md border border-zinc-200 bg-white px-2.5 py-1 text-[11px] font-medium text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+                      >
+                        <Type className="h-3 w-3" />
+                        {comfortableText ? 'Large Text' : 'Compact Text'}
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        chatBottomRef.current?.scrollIntoView({ behavior: 'smooth' })
+                      }
+                      className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-[#008069] hover:bg-white cursor-pointer"
+                    >
+                      <ArrowDown className="h-3 w-3" />
+                      Jump to Bottom
+                    </button>
+                  </div>
+
+                  {/* Authentic WhatsApp Chat Wallpaper & Messages */}
+                  <div
+                    className="flex-1 space-y-2.5 overflow-y-auto px-4 py-4 sm:px-6"
+                    style={{
+                      backgroundColor: '#EFEAE2',
+                      backgroundImage:
+                        'radial-gradient(rgba(17, 27, 33, 0.06) 1px, transparent 1px)',
+                      backgroundSize: '18px 18px',
+                    }}
+                    data-testid="whatsapp-chat-canvas"
+                  >
+                    {visibleMessages.length === 0 ? (
+                      <div className="flex h-full items-center justify-center">
+                        <p className="rounded-lg bg-white/90 px-4 py-2 text-xs text-zinc-600 shadow-xs">
                           {farmerOnlyFilter
-                            ? 'No inbound messages from the farmer yet.'
-                            : 'No messages recorded yet for this farmer.'}
+                            ? 'No inbound messages from this farmer yet.'
+                            : 'No WhatsApp messages recorded for this phone number yet.'}
                         </p>
-                      ) : (
-                        visibleMessages.map((m, idx) => {
-                          const prev = idx > 0 ? visibleMessages[idx - 1] : null;
-                          const dayLabel = formatDayLabel(m.createdAt);
-                          const prevDayLabel = prev ? formatDayLabel(prev.createdAt) : '';
-                          const showDayHeader = dayLabel && dayLabel !== prevDayHeaderFallback(prevDayLabel);
-                          const buttonLabels = showButtonChips
-                            ? parseButtonLabels(m.buttonsJson)
-                            : [];
-                          const isInbound = m.direction === 'INBOUND';
+                      </div>
+                    ) : (
+                      visibleMessages.map((m, idx) => {
+                        const prev = idx > 0 ? visibleMessages[idx - 1] : null;
+                        const dayLabel = formatDayLabel(m.createdAt);
+                        const prevDayLabel = prev ? formatDayLabel(prev.createdAt) : '';
+                        const showDayHeader = dayLabel && dayLabel !== prevDayLabel;
+                        const buttonLabels = showButtonChips
+                          ? parseButtonLabels(m.buttonsJson)
+                          : [];
+                        const isInbound = m.direction === 'INBOUND';
+                        const statusUpper = (m.deliveryStatus ?? '').toUpperCase();
 
-                          return (
-                            <React.Fragment key={m.id}>
-                              {showDayHeader ? (
-                                <div className="my-2 flex justify-center">
-                                  <span className="rounded-full bg-white/90 px-3 py-0.5 text-[11px] font-medium text-zinc-600 shadow-xs">
-                                    {dayLabel}
-                                  </span>
-                                </div>
-                              ) : null}
+                        return (
+                          <React.Fragment key={m.id}>
+                            {showDayHeader ? (
+                              <div className="my-3 flex justify-center">
+                                <span className="rounded-lg bg-white/95 px-3 py-1 text-[11px] font-medium tracking-wide text-zinc-600 shadow-xs">
+                                  {dayLabel}
+                                </span>
+                              </div>
+                            ) : null}
 
+                            <div
+                              className={`flex flex-col ${
+                                isInbound ? 'items-start' : 'items-end'
+                              }`}
+                            >
                               <div
-                                className={`flex ${isInbound ? 'justify-start' : 'justify-end'}`}
+                                className={`relative max-w-[85%] rounded-lg px-3.5 py-2 shadow-xs sm:max-w-[75%] ${
+                                  isInbound
+                                    ? 'rounded-tl-none bg-white text-[#111B21]'
+                                    : 'rounded-tr-none bg-[#D9FDD3] text-[#111B21]'
+                                } ${comfortableText ? 'text-[14px] leading-relaxed' : 'text-xs leading-normal'}`}
                               >
-                                <div
-                                  className={`max-w-[85%] rounded-xl px-4 py-2.5 shadow-xs ${
-                                    isInbound
-                                      ? 'border border-emerald-200 bg-[#DCF8C6] text-zinc-900'
-                                      : 'border border-zinc-200 bg-white text-zinc-900'
-                                  } ${comfortableText ? 'text-sm leading-relaxed' : 'text-xs leading-normal'}`}
-                                >
-                                  <div className="mb-1 flex items-center justify-between gap-4 text-[11px] text-zinc-500">
-                                    <span className="font-semibold text-zinc-700">
-                                      {isInbound
-                                        ? `📱 ${activeChat.farmerName}`
-                                        : '🤖 Krishi Saathi / Admin'}
+                                <div className="mb-1 flex items-center justify-between gap-4 text-[10px] font-semibold text-[#54656F]">
+                                  <span>
+                                    {isInbound
+                                      ? activeChat.farmerName
+                                      : 'Krishi Saathi / Admin'}
+                                  </span>
+                                  {m.messageType && m.messageType !== 'TEXT' ? (
+                                    <span className="rounded bg-black/5 px-1.5 py-0.5 text-[9px] uppercase">
+                                      {m.messageType}
                                     </span>
-                                    <span>
-                                      {new Date(m.createdAt).toLocaleTimeString([], {
-                                        hour: '2-digit',
-                                        minute: '2-digit',
-                                      })}
-                                      {!isInbound && m.deliveryStatus
-                                        ? ` • ${m.deliveryStatus}`
-                                        : ''}
-                                    </span>
-                                  </div>
-
-                                  {!isInbound && m.messageType === 'VIDEO' ? (
-                                    <video
-                                      controls
-                                      playsInline
-                                      preload="metadata"
-                                      className="mb-2 max-h-64 w-full rounded-lg bg-black"
-                                      src={welcomeVideoSrc}
-                                    />
                                   ) : null}
+                                </div>
 
-                                  <div className="whitespace-pre-line break-words">
-                                    {renderInlineFormatting(m.text)}
-                                  </div>
+                                {!isInbound && m.messageType === 'VIDEO' ? (
+                                  <video
+                                    controls
+                                    playsInline
+                                    preload="metadata"
+                                    className="mb-2 max-h-64 w-full rounded-md bg-black"
+                                    src={welcomeVideoSrc}
+                                  />
+                                ) : null}
 
-                                  {buttonLabels.length > 0 ? (
-                                    <div className="mt-2 flex flex-wrap gap-1 border-t border-zinc-100 pt-1.5">
-                                      {buttonLabels.map((label, bIdx) => (
-                                        <span
-                                          key={bIdx}
-                                          className="rounded border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-900"
-                                        >
-                                          {label}
-                                        </span>
-                                      ))}
-                                    </div>
+                                <div className="whitespace-pre-line break-words">
+                                  {renderInlineFormatting(m.text)}
+                                </div>
+
+                                <div className="mt-1 flex items-center justify-end gap-1 text-[10px] text-[#667781]">
+                                  <span>
+                                    {new Date(m.createdAt).toLocaleTimeString([], {
+                                      hour: '2-digit',
+                                      minute: '2-digit',
+                                    })}
+                                  </span>
+                                  {!isInbound ? (
+                                    statusUpper === 'FAILED' ? (
+                                      <span className="font-semibold text-rose-600">
+                                        ! Failed
+                                      </span>
+                                    ) : statusUpper === 'READ' ? (
+                                      <CheckCheck className="h-3.5 w-3.5 text-[#53BDEB]" />
+                                    ) : statusUpper === 'DELIVERED' ||
+                                      statusUpper === 'SENT' ? (
+                                      <CheckCheck className="h-3.5 w-3.5 text-[#667781]" />
+                                    ) : (
+                                      <Check className="h-3.5 w-3.5 text-[#667781]" />
+                                    )
                                   ) : null}
                                 </div>
                               </div>
-                            </React.Fragment>
-                          );
-                        })
-                      )}
-                      <div ref={chatBottomRef} />
-                    </div>
 
-                    {/* Executive Reply Bar */}
-                    <form
-                      onSubmit={handleSendDirectReply}
-                      className="space-y-2 border-t border-[var(--border)] pt-2"
-                    >
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-[11px] font-medium text-[var(--muted-foreground)]">
-                          Quick Replies:
-                        </span>
-                        {EXECUTIVE_QUICK_REPLIES.map((snippet) => (
-                          <button
-                            key={snippet}
-                            type="button"
-                            onClick={() => setReplyText(snippet)}
-                            className="rounded border border-[var(--border)] bg-[var(--muted)]/50 px-2 py-0.5 text-[11px] hover:bg-[var(--accent)] cursor-pointer"
-                          >
-                            + {snippet.slice(0, 42)}…
-                          </button>
-                        ))}
-                      </div>
-                      <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
-                        <Textarea
-                          rows={2}
-                          value={replyText}
-                          onChange={(e) => setReplyText(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-                              e.preventDefault();
-                              void handleSendDirectReply(e);
-                            }
-                          }}
-                          placeholder={`Reply directly to ${activeChat.farmerName} (${activeChat.phoneNumber})… (Ctrl+Enter to send)`}
-                          className="flex-1 text-sm"
-                        />
-                        <Button
-                          type="submit"
-                          disabled={busyAction !== null || !replyText.trim()}
-                          className="shrink-0"
+                              {/* Interactive WhatsApp Cloud API Buttons under Outbound Bubble */}
+                              {!isInbound && buttonLabels.length > 0 ? (
+                                <div className="mt-1 flex max-w-[85%] flex-wrap justify-end gap-1 sm:max-w-[75%]">
+                                  {buttonLabels.map((label, bIdx) => (
+                                    <span
+                                      key={bIdx}
+                                      className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-white px-3 py-1 text-xs font-medium text-[#008069] shadow-xs"
+                                    >
+                                      <CornerDownLeft className="h-3 w-3 opacity-70" />
+                                      {label}
+                                    </span>
+                                  ))}
+                                </div>
+                              ) : null}
+                            </div>
+                          </React.Fragment>
+                        );
+                      })
+                    )}
+                    <div ref={chatBottomRef} />
+                  </div>
+
+                  {/* Authentic WhatsApp Bottom Composer Bar */}
+                  <form
+                    onSubmit={handleSendDirectReply}
+                    className="space-y-2 border-t border-zinc-200 bg-[#F0F2F5] px-3 py-2.5"
+                  >
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[11px] font-medium text-zinc-500">
+                        Quick Reply:
+                      </span>
+                      {EXECUTIVE_QUICK_REPLIES.map((snippet) => (
+                        <button
+                          key={snippet}
+                          type="button"
+                          onClick={() => setReplyText(snippet)}
+                          className="rounded-full border border-zinc-200 bg-white px-2.5 py-0.5 text-[11px] text-zinc-700 hover:bg-emerald-50 hover:text-[#075E54] cursor-pointer"
                         >
-                          <Send className="mr-1.5 h-3.5 w-3.5" />
-                          {busyAction === 'SEND' ? 'Sending...' : 'Send WhatsApp'}
-                        </Button>
-                      </div>
-                    </form>
-                  </CardContent>
+                          + {snippet.slice(0, 38)}…
+                        </button>
+                      ))}
+                    </div>
+                    <div className="flex items-end gap-2">
+                      <Textarea
+                        rows={1}
+                        value={replyText}
+                        onChange={(e) => setReplyText(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && !e.shiftKey) {
+                            e.preventDefault();
+                            void handleSendDirectReply();
+                          }
+                        }}
+                        placeholder={`Type a WhatsApp message to ${activeChat.farmerName} (${activeChat.phoneNumber})… Press Enter to send`}
+                        className="min-h-[42px] flex-1 resize-none rounded-2xl border-zinc-200 bg-white px-4 py-2.5 text-sm shadow-none focus-visible:ring-[#008069]"
+                      />
+                      <button
+                        type="submit"
+                        disabled={busyAction !== null || !replyText.trim()}
+                        aria-label="Send WhatsApp message"
+                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#008069] text-white shadow-xs transition hover:bg-[#017561] disabled:opacity-50 cursor-pointer"
+                      >
+                        <Send className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </form>
                 </>
               )}
-            </Card>
+            </section>
           </div>
         )}
       </div>
     </AppShell>
   );
-}
-
-function prevDayHeaderFallback(val: string): string {
-  return val;
 }

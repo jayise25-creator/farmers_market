@@ -276,14 +276,67 @@ export class AdminControlController {
       }),
     ]);
 
-    const draftByPhone = new Map(drafts.map((d) => [d.phoneNumber, d]));
-    const userByPhone = new Map(users.map((u) => [u.phoneNumber, u]));
+    const draftByDigits = new Map<string, (typeof drafts)[number]>();
+    for (const d of drafts) {
+      const k = toWhatsAppDigits(d.phoneNumber) || d.phoneNumber;
+      if (!draftByDigits.has(k)) draftByDigits.set(k, d);
+    }
+
+    const userByDigits = new Map<string, (typeof users)[number]>();
+    for (const u of users) {
+      const k = toWhatsAppDigits(u.phoneNumber) || u.phoneNumber;
+      if (!userByDigits.has(k)) userByDigits.set(k, u);
+    }
+
+    // Group conversations strictly by normalized canonical phone digits so every
+    // unique farmer phone number appears as exactly ONE tab/thread.
+    const groupedByDigits = new Map<
+      string,
+      {
+        canonicalPhone: string;
+        ids: string[];
+        farmerNameCandidates: string[];
+        preferredLocale: string;
+        state: (typeof conversations)[number]['state'];
+        draftCrop: string | null;
+        updatedAt: Date;
+        messages: (typeof conversations)[number]['messages'];
+      }
+    >();
+
+    for (const convo of conversations) {
+      const digits = toWhatsAppDigits(convo.phoneNumber) || convo.phoneNumber;
+      const canonicalPhone = digits ? toStoredPhone(digits) : convo.phoneNumber;
+      const existing = groupedByDigits.get(digits);
+      if (!existing) {
+        groupedByDigits.set(digits, {
+          canonicalPhone,
+          ids: [convo.id],
+          farmerNameCandidates: [convo.farmerName],
+          preferredLocale: convo.preferredLocale,
+          state: convo.state,
+          draftCrop: convo.draftCrop,
+          updatedAt: convo.updatedAt,
+          messages: [...convo.messages],
+        });
+      } else {
+        existing.ids.push(convo.id);
+        existing.farmerNameCandidates.push(convo.farmerName);
+        if (convo.updatedAt > existing.updatedAt) {
+          existing.updatedAt = convo.updatedAt;
+          existing.preferredLocale = convo.preferredLocale;
+          existing.state = convo.state;
+          existing.draftCrop = convo.draftCrop ?? existing.draftCrop;
+        }
+        existing.messages.push(...convo.messages);
+      }
+    }
 
     const q = search?.trim().toLowerCase() ?? '';
-    const enriched = conversations
-      .map((convo) => {
-        const draft = draftByPhone.get(convo.phoneNumber);
-        const user = userByPhone.get(convo.phoneNumber);
+    const enriched = Array.from(groupedByDigits.entries())
+      .map(([digits, group]) => {
+        const draft = draftByDigits.get(digits);
+        const user = userByDigits.get(digits);
         const userCases = user
           ? openCases.filter((c) => c.subjectUserId === user.id)
           : [];
@@ -294,16 +347,42 @@ export class AdminControlController {
           user?.farmerProfile?.onboardingStatus ?? 'NOT_STARTED';
         const step = draft?.step ?? 'ASK_CROP';
 
+        const seenMsgIds = new Set<string>();
+        const orderedMessages = [...group.messages]
+          .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+          .filter((m) => {
+            if (seenMsgIds.has(m.id)) return false;
+            seenMsgIds.add(m.id);
+            return true;
+          });
+
+        const bestFarmerName =
+          (user?.displayName && user.displayName.toLowerCase() !== 'farmer'
+            ? user.displayName
+            : undefined) ??
+          group.farmerNameCandidates.find(
+            (n) => Boolean(n?.trim()) && n.trim().toLowerCase() !== 'farmer',
+          ) ??
+          user?.displayName ??
+          group.farmerNameCandidates[0] ??
+          'Farmer';
+
+        const latestMsgAt = orderedMessages[orderedMessages.length - 1]?.createdAt;
+        const effectiveUpdatedAt =
+          latestMsgAt && latestMsgAt > group.updatedAt
+            ? latestMsgAt
+            : group.updatedAt;
+
         return {
-          id: convo.id,
-          phoneNumber: convo.phoneNumber,
-          farmerName: user?.displayName ?? convo.farmerName,
-          preferredLocale: convo.preferredLocale,
-          state: convo.state,
+          id: group.ids[0]!,
+          phoneNumber: group.canonicalPhone,
+          farmerName: bestFarmerName,
+          preferredLocale: draft?.preferredLocale || group.preferredLocale,
+          state: group.state,
           onboardingStatus,
           currentStep: step,
           location: draft?.location ?? null,
-          draftCrop: draft?.cropName ?? convo.draftCrop,
+          draftCrop: draft?.cropName ?? group.draftCrop,
           hasPendingSupport,
           openSupportCount: userCases.filter(
             (c) => c.type === VerificationType.MOBILE,
@@ -311,10 +390,11 @@ export class AdminControlController {
           openVerificationCount: userCases.filter(
             (c) => c.type !== VerificationType.MOBILE,
           ).length,
-          updatedAt: convo.updatedAt,
-          messages: [...convo.messages].reverse(),
+          updatedAt: effectiveUpdatedAt,
+          messages: orderedMessages,
         };
       })
+      .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())
       .filter((c) => {
         if (filter === 'SUPPORT' && !c.hasPendingSupport) return false;
         if (filter === 'ONBOARDING' && c.onboardingStatus === 'COMPLETE') {
@@ -355,11 +435,17 @@ export class AdminControlController {
       locale,
     });
 
+    const convo = await this.prisma.whatsAppConversation.findUnique({
+      where: { phoneNumber: storedPhone },
+      select: { id: true },
+    });
+
     await this.audit.record({
       actorUserId: request.auth!.userId,
       action: 'ADMIN_WHATSAPP_MESSAGE_SENT',
       targetType: 'WhatsAppConversation',
-      targetId: storedPhone,
+      ...(convo?.id ? { targetId: convo.id } : {}),
+      reason: `Sent to ${storedPhone}`,
       requestId: request.requestId,
       outcome: 'SUCCESS',
     });

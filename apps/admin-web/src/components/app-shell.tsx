@@ -127,7 +127,7 @@ export function AppShell({
 
   const navItems = [
     { href: '/', label: 'Dashboard', icon: <LayoutDashboard className="h-3.5 w-3.5" /> },
-    { href: '/chats', label: 'All Chats', icon: <MessageSquare className="h-3.5 w-3.5" /> },
+    { href: '/chats', label: 'Farmer Chats', icon: <MessageSquare className="h-3.5 w-3.5" /> },
     { href: '/inspector', label: 'Crop Inspector', icon: <Sprout className="h-3.5 w-3.5" /> },
     { href: '/verification', label: 'KYC & Support', icon: <FileCheck2 className="h-3.5 w-3.5" /> },
     { href: '/controls', label: 'Admin Controls', icon: <SlidersHorizontal className="h-3.5 w-3.5" /> },
