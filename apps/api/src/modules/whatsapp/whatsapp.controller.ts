@@ -1,3 +1,4 @@
+import { createReadStream, statSync } from 'node:fs';
 import {
   Body,
   Controller,
@@ -35,6 +36,12 @@ interface PlainTextResponseWriter {
   type(contentType: string): PlainTextResponseWriter;
   send(body: string): void;
   json(body: unknown): void;
+}
+
+interface VideoStreamResponseWriter {
+  status(code: number): VideoStreamResponseWriter;
+  setHeader(name: string, value: string | number): void;
+  end(body?: string): void;
 }
 
 class SendTestWhatsAppDto {
@@ -197,6 +204,50 @@ export class WhatsAppController {
   }
 
   /**
+   * Streams the pre-optimized Krishi Saathi welcome video with HTTP Range support
+   * so /farmer, /admin-site/chats, and Meta fallback URLs load smoothly.
+   */
+  @Get('whatsapp/welcome-video')
+  streamWelcomeVideo(
+    @Headers('range') rangeHeader: string | undefined,
+    @Res() res: VideoStreamResponseWriter,
+  ): void {
+    const filePath = this.metaClient.resolveWelcomeVideoFilePath();
+    if (!filePath) {
+      res.status(HttpStatus.NOT_FOUND).end('Welcome video not found');
+      return;
+    }
+
+    const stat = statSync(filePath);
+    const total = stat.size;
+    res.setHeader('Content-Type', 'video/mp4');
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+
+    if (rangeHeader && rangeHeader.startsWith('bytes=')) {
+      const [rawStart, rawEnd] = rangeHeader.slice('bytes='.length).split('-');
+      const start = rawStart ? Number.parseInt(rawStart, 10) : 0;
+      const end = rawEnd ? Number.parseInt(rawEnd, 10) : total - 1;
+      const clampedStart = Number.isFinite(start) && start >= 0 ? start : 0;
+      const clampedEnd =
+        Number.isFinite(end) && end >= clampedStart && end < total ? end : total - 1;
+      const chunkSize = clampedEnd - clampedStart + 1;
+
+      res.status(HttpStatus.PARTIAL_CONTENT);
+      res.setHeader('Content-Range', `bytes ${clampedStart}-${clampedEnd}/${total}`);
+      res.setHeader('Content-Length', chunkSize);
+      createReadStream(filePath, { start: clampedStart, end: clampedEnd }).pipe(
+        res as unknown as NodeJS.WritableStream,
+      );
+      return;
+    }
+
+    res.status(HttpStatus.OK);
+    res.setHeader('Content-Length', total);
+    createReadStream(filePath).pipe(res as unknown as NodeJS.WritableStream);
+  }
+
+  /**
    * Sends a real WhatsApp welcome message to the given phone number via Meta Cloud API
    * (and records it in the conversation log) so you can verify live delivery in 1 click.
    */
@@ -204,15 +255,28 @@ export class WhatsAppController {
   @HttpCode(HttpStatus.OK)
   async sendTestWelcome(@Body() body: SendTestWhatsAppDto) {
     const storedPhone = toStoredPhone(toWhatsAppDigits(body.toPhoneNumber));
+    const locale = body.locale ?? 'en';
+    const farmerName = body.farmerName?.trim() || 'Farmer';
     const templateDelivery = await this.metaClient.sendTemplateMessage(
       storedPhone,
       (process.env.WHATSAPP_HELLO_TEMPLATE_NAME ?? '').trim() || 'hello_world',
       (process.env.WHATSAPP_HELLO_TEMPLATE_LANG ?? '').trim() || 'en_US',
     );
+    const existingVideo = await this.prisma.whatsAppMessage
+      ?.findFirst({
+        where: { conversation: { phoneNumber: storedPhone }, messageType: 'VIDEO' },
+        select: { id: true },
+      })
+      .catch(() => null);
+    if (!existingVideo && typeof this.metaClient.sendWelcomeVideo === 'function') {
+      await this.metaClient
+        .sendWelcomeVideo({ toPhone: storedPhone, farmerName, locale })
+        .catch(() => undefined);
+    }
     const delivery = await this.bot.sendWelcomeMenu(
       storedPhone,
-      body.farmerName?.trim() || 'Farmer',
-      body.locale ?? 'en',
+      farmerName,
+      locale,
     );
     return {
       ...delivery,
@@ -280,6 +344,11 @@ export class WhatsAppController {
       include: { messages: { orderBy: { createdAt: 'desc' }, take: 80 } },
     });
     if (!convo) {
+      if (typeof this.metaClient.sendWelcomeVideo === 'function') {
+        await this.metaClient
+          .sendWelcomeVideo({ toPhone: storedPhone, farmerName: 'Farmer', locale: 'en' })
+          .catch(() => undefined);
+      }
       await this.bot.sendWelcomeMenu(storedPhone, 'Farmer', 'en');
       convo = await this.prisma.whatsAppConversation.findUnique({
         where: { phoneNumber: storedPhone },

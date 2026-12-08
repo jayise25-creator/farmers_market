@@ -108,6 +108,8 @@ export interface FarmerOrderItem {
 export interface WhatsAppLogMessage {
   id: string;
   direction: 'INBOUND' | 'OUTBOUND';
+  messageType?: string;
+  mediaMimeType?: string | null;
   text: string;
   buttonsJson: string | null;
   deliveryStatus: string | null;

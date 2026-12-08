@@ -180,6 +180,25 @@ export class WhatsAppBotService {
 
     const inboundSummary = formatInboundSummary(msg);
 
+    const shouldSendSeededFirstVideo =
+      farmerProfile.onboardingStatus === 'COMPLETE' &&
+      typeof this.metaClient.sendWelcomeVideo === 'function' &&
+      typeof this.prisma.whatsAppMessage?.findFirst === 'function'
+        ? !(await this.prisma.whatsAppMessage.findFirst({
+            where: {
+              conversationId: convo.id,
+              OR: [
+                { direction: WhatsAppMessageDirection.INBOUND },
+                {
+                  direction: WhatsAppMessageDirection.OUTBOUND,
+                  messageType: 'VIDEO',
+                },
+              ],
+            },
+            select: { id: true },
+          }))
+        : false;
+
     await this.prisma.whatsAppMessage.create({
       data: {
         conversationId: convo.id,
@@ -191,6 +210,14 @@ export class WhatsAppBotService {
         text: inboundSummary.slice(0, 4000),
       },
     });
+
+    if (shouldSendSeededFirstVideo) {
+      await this.sendWelcomeVideoSafely({
+        toPhone: storedPhone,
+        farmerName: farmerUser.displayName ?? displayName,
+        locale,
+      });
+    }
 
     // 1. Handle Voice Notes (Gemini 3.5 Transcribe -> Conversational Flow)
     let effectiveText = (msg.text ?? msg.caption ?? '').trim();
@@ -1469,6 +1496,29 @@ export class WhatsAppBotService {
     return false;
   }
 
+  private async sendWelcomeVideoSafely(params: {
+    toPhone: string;
+    farmerName?: string;
+    locale: DemoWhatsAppLocale;
+  }): Promise<void> {
+    if (typeof this.metaClient.sendWelcomeVideo !== 'function') {
+      return;
+    }
+    try {
+      await this.metaClient.sendWelcomeVideo({
+        toPhone: params.toPhone,
+        farmerName: params.farmerName,
+        locale: params.locale,
+      });
+    } catch (err) {
+      this.logger.warn(
+        `Non-blocking welcome video dispatch failed: ${
+          err instanceof Error ? err.message : 'unknown'
+        }`,
+      );
+    }
+  }
+
   private async handleFirstTimeFarmerOnboarding(params: {
     farmerUserId: string;
     profileId: string;
@@ -1525,6 +1575,11 @@ export class WhatsAppBotService {
         params.locale,
         params.profileDisplayName,
       );
+      await this.sendWelcomeVideoSafely({
+        toPhone: params.storedPhone,
+        farmerName: params.profileDisplayName,
+        locale: params.locale,
+      });
       await this.metaClient.sendAndRecord({
         toPhone: params.storedPhone,
         farmerName: params.profileDisplayName,
@@ -2203,6 +2258,11 @@ export class WhatsAppBotService {
       const prefix = params.notifyResetComplete
         ? '🔄 *Reset Complete!* All your previous records have been erased cleanly from our database. Starting fresh from Step 1:\n\n'
         : '';
+      await this.sendWelcomeVideoSafely({
+        toPhone: storedPhone,
+        farmerName: 'Farmer',
+        locale: 'en',
+      });
       delivery = (await this.metaClient.sendAndRecord({
         toPhone: storedPhone,
         farmerName: 'Farmer',

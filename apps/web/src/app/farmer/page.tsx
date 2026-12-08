@@ -27,7 +27,7 @@ import {
 } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { ApiClientError } from '@/lib/api/client';
+import { ApiClientError, getApiBaseUrl } from '@/lib/api/client';
 import {
   connectGeminiKeyRuntime,
   getFarmerWhatsAppThread,
@@ -150,6 +150,13 @@ export default function FarmerWhatsAppHandoffPage() {
   const [connectingKey, setConnectingKey] = React.useState(false);
   const [notice, setNotice] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
+  const [welcomeVideoSrc, setWelcomeVideoSrc] = React.useState(
+    '/api/v1/whatsapp/welcome-video',
+  );
+
+  React.useEffect(() => {
+    setWelcomeVideoSrc(`${getApiBaseUrl()}/whatsapp/welcome-video`);
+  }, []);
 
   const mediaInputRef = React.useRef<HTMLInputElement | null>(null);
   const audioInputRef = React.useRef<HTMLInputElement | null>(null);
@@ -590,6 +597,15 @@ export default function FarmerWhatsAppHandoffPage() {
                           : 'bg-white text-zinc-900'
                       }`}
                     >
+                      {!isInbound && msg.messageType === 'VIDEO' ? (
+                        <video
+                          controls
+                          playsInline
+                          preload="metadata"
+                          className="mb-2 max-h-72 w-full rounded-lg bg-black"
+                          src={welcomeVideoSrc}
+                        />
+                      ) : null}
                       <p className="whitespace-pre-wrap leading-relaxed">
                         {isInbound ? cleanInboundDisplayText(msg.text) : msg.text}
                       </p>

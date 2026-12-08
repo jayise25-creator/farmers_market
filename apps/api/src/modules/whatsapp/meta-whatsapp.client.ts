@@ -1,5 +1,7 @@
-import { createHmac, timingSafeEqual } from 'node:crypto';
-import { Injectable, Logger } from '@nestjs/common';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
+import * as path from 'node:path';
+import { Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 import { WhatsAppMessageDirection } from '@prisma/client';
 import sharp from 'sharp';
 import { PrismaService } from '../../database/prisma.service';
@@ -27,15 +29,38 @@ export interface MetaWhatsAppStatus {
   lastError: string | null;
 }
 
+const WELCOME_VIDEO_SETTING_KEY = 'whatsapp.welcome_video_media';
+const WELCOME_VIDEO_CACHE_TTL_MS = 25 * 24 * 60 * 60 * 1000; // Refresh before Meta's 30-day retention expiry
+
+interface CachedWelcomeVideoMedia {
+  mediaId: string;
+  sha256: string;
+  phoneNumberId: string;
+  uploadedAt: string;
+}
+
 @Injectable()
-export class MetaWhatsAppClient {
+export class MetaWhatsAppClient implements OnModuleInit {
   private readonly logger = new Logger(MetaWhatsAppClient.name);
   private lastInboundAt: string | null = null;
   private lastOutboundAt: string | null = null;
   private lastError: string | null = null;
   private cachedDisplayPhoneNumber: string | null = null;
+  private cachedWelcomeVideoPath: string | null | undefined;
+  private cachedWelcomeVideoBuffer: Buffer | null = null;
+  private cachedWelcomeVideoSha256: string | null = null;
+  private cachedWelcomeVideoMedia: CachedWelcomeVideoMedia | null = null;
+  private welcomeMediaUploadPromise: Promise<string | null> | null = null;
 
   constructor(private readonly prisma: PrismaService) {}
+
+  onModuleInit(): void {
+    // Pre-warm Meta Media API cache at startup so the very first farmer message
+    // sends the welcome video immediately via a tiny ~150-byte JSON call.
+    if (this.isCloudApiConfigured()) {
+      void this.warmUpWelcomeVideoMedia().catch(() => undefined);
+    }
+  }
 
   private get phoneNumberId(): string {
     return (process.env.WHATSAPP_PHONE_NUMBER_ID ?? '').trim();
@@ -389,6 +414,334 @@ export class MetaWhatsAppClient {
         }`,
       );
       return null;
+    }
+  }
+
+  /**
+   * Resolves the bundled lightweight faststart MP4 welcome video path on disk.
+   */
+  resolveWelcomeVideoFilePath(): string | null {
+    if (this.cachedWelcomeVideoPath !== undefined) {
+      return this.cachedWelcomeVideoPath;
+    }
+    const candidates = [
+      path.resolve(__dirname, '../../../assets/welcome-intro.mp4'),
+      path.resolve(__dirname, '../../../../assets/welcome-intro.mp4'),
+      path.resolve(process.cwd(), 'apps/api/assets/welcome-intro.mp4'),
+      path.resolve(process.cwd(), 'assets/welcome-intro.mp4'),
+    ];
+    for (const candidate of candidates) {
+      if (existsSync(candidate)) {
+        this.cachedWelcomeVideoPath = candidate;
+        return candidate;
+      }
+    }
+    this.cachedWelcomeVideoPath = null;
+    return null;
+  }
+
+  private loadWelcomeVideoAsset(): { buffer: Buffer; sha256: string } | null {
+    if (this.cachedWelcomeVideoBuffer && this.cachedWelcomeVideoSha256) {
+      return {
+        buffer: this.cachedWelcomeVideoBuffer,
+        sha256: this.cachedWelcomeVideoSha256,
+      };
+    }
+    const filePath = this.resolveWelcomeVideoFilePath();
+    if (!filePath) return null;
+    try {
+      const buffer = readFileSync(filePath);
+      const sha256 = createHash('sha256').update(buffer).digest('hex');
+      this.cachedWelcomeVideoBuffer = buffer;
+      this.cachedWelcomeVideoSha256 = sha256;
+      return { buffer, sha256 };
+    } catch (err) {
+      this.logger.warn(
+        `Unable to read welcome video asset ${filePath}: ${
+          err instanceof Error ? err.message : 'unknown'
+        }`,
+      );
+      return null;
+    }
+  }
+
+  private isCacheFresh(
+    entry: CachedWelcomeVideoMedia | null,
+    sha256: string,
+  ): entry is CachedWelcomeVideoMedia {
+    if (!entry || !entry.mediaId) return false;
+    if (entry.phoneNumberId !== this.phoneNumberId || entry.sha256 !== sha256) {
+      return false;
+    }
+    const uploadedMs = Date.parse(entry.uploadedAt);
+    if (!Number.isFinite(uploadedMs)) return false;
+    return Date.now() - uploadedMs < WELCOME_VIDEO_CACHE_TTL_MS;
+  }
+
+  private resolvePublicWelcomeVideoUrl(): string | null {
+    const customUrl = (process.env.WHATSAPP_WELCOME_VIDEO_URL ?? '').trim();
+    if (/^https?:\/\//i.test(customUrl)) {
+      return customUrl;
+    }
+    const rawOrigin = (
+      process.env.PUBLIC_APP_URL ||
+      process.env.NEXT_PUBLIC_APP_URL ||
+      (process.env.RAILWAY_PUBLIC_DOMAIN
+        ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}`
+        : '') ||
+      process.env.NEXT_PUBLIC_API_URL ||
+      ''
+    )
+      .trim()
+      .replace(/\/+$/, '');
+    if (!/^https:\/\//i.test(rawOrigin) || /localhost|127\.0\.0\.1/i.test(rawOrigin)) {
+      return null;
+    }
+    const base = rawOrigin.endsWith('/api/v1') ? rawOrigin : `${rawOrigin}/api/v1`;
+    return `${base}/whatsapp/welcome-video`;
+  }
+
+  private async uploadWelcomeVideoToMeta(
+    buffer: Buffer,
+    sha256: string,
+  ): Promise<string | null> {
+    if (!this.isCloudApiConfigured()) return null;
+    try {
+      const form = new FormData();
+      form.append('messaging_product', 'whatsapp');
+      form.append('type', 'video/mp4');
+      form.append(
+        'file',
+        new Blob([new Uint8Array(buffer)], { type: 'video/mp4' }),
+        'welcome-intro.mp4',
+      );
+
+      const res = await fetch(
+        `https://graph.facebook.com/${this.graphVersion}/${this.phoneNumberId}/media`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${this.accessToken}`,
+          },
+          body: form,
+          signal: AbortSignal.timeout(15_000),
+        },
+      );
+
+      if (!res.ok) {
+        const errText = await res.text().catch(() => '');
+        this.logger.warn(
+          `Meta media pre-upload failed HTTP ${res.status}: ${errText.slice(0, 200)}`,
+        );
+        return null;
+      }
+
+      const json = (await res.json().catch(() => ({}))) as { id?: string };
+      const mediaId = json.id?.trim();
+      if (!mediaId) return null;
+
+      const entry: CachedWelcomeVideoMedia = {
+        mediaId,
+        sha256,
+        phoneNumberId: this.phoneNumberId,
+        uploadedAt: new Date().toISOString(),
+      };
+      this.cachedWelcomeVideoMedia = entry;
+      try {
+        await this.prisma.platformSetting?.upsert({
+          where: { key: WELCOME_VIDEO_SETTING_KEY },
+          update: { value: entry as unknown as object },
+          create: { key: WELCOME_VIDEO_SETTING_KEY, value: entry as unknown as object },
+        });
+      } catch {
+        // DB persistence is best-effort; memory cache still keeps delivery instant
+      }
+      this.logger.log(
+        `Cached Meta welcome video media_id=${mediaId} (${Math.round(buffer.length / 1024)} KB)`,
+      );
+      return mediaId;
+    } catch (err) {
+      this.logger.warn(
+        `Meta media pre-upload error: ${err instanceof Error ? err.message : 'unknown'}`,
+      );
+      return null;
+    }
+  }
+
+  /**
+   * Returns a cached Meta Cloud API media ID for the welcome video, uploading at
+   * most once per video hash / 25 days (deduplicated under concurrency).
+   */
+  async getOrUploadWelcomeVideoMediaId(forceRefresh = false): Promise<string | null> {
+    if (!this.isCloudApiConfigured()) return null;
+    const asset = this.loadWelcomeVideoAsset();
+    if (!asset) return null;
+
+    if (!forceRefresh && this.isCacheFresh(this.cachedWelcomeVideoMedia, asset.sha256)) {
+      return this.cachedWelcomeVideoMedia.mediaId;
+    }
+
+    if (!forceRefresh) {
+      try {
+        const stored = await this.prisma.platformSetting?.findUnique({
+          where: { key: WELCOME_VIDEO_SETTING_KEY },
+        });
+        const val = stored?.value as CachedWelcomeVideoMedia | undefined;
+        if (val && this.isCacheFresh(val, asset.sha256)) {
+          this.cachedWelcomeVideoMedia = val;
+          return val.mediaId;
+        }
+      } catch {
+        // Ignore if test mock omits platformSetting
+      }
+    } else {
+      this.cachedWelcomeVideoMedia = null;
+    }
+
+    if (this.welcomeMediaUploadPromise) {
+      return this.welcomeMediaUploadPromise;
+    }
+
+    this.welcomeMediaUploadPromise = this.uploadWelcomeVideoToMeta(
+      asset.buffer,
+      asset.sha256,
+    ).finally(() => {
+      this.welcomeMediaUploadPromise = null;
+    });
+
+    return this.welcomeMediaUploadPromise;
+  }
+
+  async warmUpWelcomeVideoMedia(): Promise<string | null> {
+    return this.getOrUploadWelcomeVideoMediaId(false);
+  }
+
+  /**
+   * Sends the pre-optimized Krishi Saathi welcome guide video to the farmer cleanly
+   * and fast via Meta's cached Media ID (falling back to HTTPS link if needed).
+   */
+  async sendWelcomeVideo(params: {
+    toPhone: string;
+    farmerName?: string;
+    caption?: string;
+    locale?: 'en' | 'hi' | 'kn';
+  }): Promise<{ deliveredViaCloudApi: boolean; providerMessageId?: string; error?: string }> {
+    const digits = toWhatsAppDigits(params.toPhone);
+    const storedPhone = toStoredPhone(digits);
+    const locale = params.locale ?? 'en';
+    const caption =
+      params.caption?.trim() ||
+      (locale === 'hi'
+        ? '🎬 कृषि साथी मार्केटप्लेस — त्वरित परिचय वीडियो'
+        : locale === 'kn'
+          ? '🎬 ಕೃಷಿ ಸಾಥಿ ಮಾರುಕಟ್ಟೆ — ತ್ವರಿತ ಪರಿಚಯ ವಿಡಿಯೋ'
+          : '🎬 Krishi Saathi Marketplace — Quick Welcome Guide');
+
+    const convo = await this.prisma.whatsAppConversation.upsert({
+      where: { phoneNumber: storedPhone },
+      update: {
+        ...(params.farmerName ? { farmerName: params.farmerName } : {}),
+        preferredLocale: locale,
+      },
+      create: {
+        phoneNumber: storedPhone,
+        farmerName: params.farmerName ?? 'Farmer',
+        preferredLocale: locale,
+      },
+    });
+
+    const createdMsg = await this.prisma.whatsAppMessage.create({
+      data: {
+        conversationId: convo.id,
+        direction: WhatsAppMessageDirection.OUTBOUND,
+        messageType: 'VIDEO',
+        mediaMimeType: 'video/mp4',
+        text: caption.slice(0, 4000),
+        buttonsJson: null,
+        deliveryStatus: this.isCloudApiConfigured() ? 'SENDING' : 'LOGGED_LOCAL',
+      },
+    });
+
+    if (!this.isCloudApiConfigured()) {
+      return { deliveredViaCloudApi: false };
+    }
+
+    const sendVideoPayload = async (videoObject: Record<string, string>) =>
+      fetch(
+        `https://graph.facebook.com/${this.graphVersion}/${this.phoneNumberId}/messages`,
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${this.accessToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            messaging_product: 'whatsapp',
+            recipient_type: 'individual',
+            to: digits,
+            type: 'video',
+            video: videoObject,
+          }),
+          signal: AbortSignal.timeout(8_000),
+        },
+      );
+
+    try {
+      let mediaId = await this.getOrUploadWelcomeVideoMediaId(false);
+      let res = mediaId
+        ? await sendVideoPayload({ id: mediaId, caption })
+        : null;
+
+      // If cached Meta media_id expired or became invalid, re-upload once and retry
+      if (res && !res.ok && (res.status === 400 || res.status === 404)) {
+        mediaId = await this.getOrUploadWelcomeVideoMediaId(true);
+        if (mediaId) {
+          res = await sendVideoPayload({ id: mediaId, caption });
+        }
+      }
+
+      if (!res || !res.ok) {
+        const publicUrl = this.resolvePublicWelcomeVideoUrl();
+        if (publicUrl) {
+          res = await sendVideoPayload({ link: publicUrl, caption });
+        }
+      }
+
+      if (!res || !res.ok) {
+        const errText = res ? await res.text().catch(() => '') : 'Welcome video asset missing';
+        const msg = res
+          ? `Video HTTP ${res.status}: ${errText.slice(0, 200)}`
+          : errText;
+        this.lastError = msg;
+        this.logger.warn(`Meta WhatsApp welcome video send failed: ${msg}`);
+        await this.prisma.whatsAppMessage.update({
+          where: { id: createdMsg.id },
+          data: { deliveryStatus: 'FAILED' },
+        });
+        return { deliveredViaCloudApi: false, error: msg };
+      }
+
+      const json = (await res.json().catch(() => ({}))) as {
+        messages?: Array<{ id?: string }>;
+      };
+      const providerMessageId = json.messages?.[0]?.id;
+      this.lastOutboundAt = new Date().toISOString();
+      await this.prisma.whatsAppMessage.update({
+        where: { id: createdMsg.id },
+        data: {
+          deliveryStatus: 'SENT',
+          ...(providerMessageId ? { providerMessageId } : {}),
+        },
+      });
+      return { deliveredViaCloudApi: true, providerMessageId };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Network error';
+      this.logger.warn(`Meta WhatsApp welcome video error: ${msg}`);
+      await this.prisma.whatsAppMessage.update({
+        where: { id: createdMsg.id },
+        data: { deliveryStatus: 'FAILED' },
+      });
+      return { deliveredViaCloudApi: false, error: msg };
     }
   }
 }

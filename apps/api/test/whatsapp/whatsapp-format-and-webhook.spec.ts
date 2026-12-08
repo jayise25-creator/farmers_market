@@ -369,14 +369,15 @@ describe('Meta WhatsApp Cloud API formatting, HMAC signature, and webhook verifi
     };
 
     const sendAndRecord = jest.fn().mockResolvedValue({ ok: true });
+    const sendWelcomeVideo = jest.fn().mockResolvedValue({ deliveredViaCloudApi: true });
     const bot = new WhatsAppBotService(
       mockPrisma as never,
       {} as never,
-      { sendAndRecord, markInboundReceived: jest.fn() } as never,
+      { sendAndRecord, sendWelcomeVideo, markInboundReceived: jest.fn() } as never,
       {} as never,
     );
 
-    // 1. Initial greeting -> triggers Step 1/3 asking for Full Name
+    // 1. Initial greeting -> sends welcome video immediately, then triggers Step 1/3 asking for Full Name
     await bot.processInboundMessages([
       {
         messageId: 'wamid.onboard.1',
@@ -388,6 +389,13 @@ describe('Meta WhatsApp Cloud API formatting, HMAC signature, and webhook verifi
     ]);
     expect(state.profile.onboardingStatus).toBe('PROFILE_IN_PROGRESS');
     expect(state.draft.step).toBe('ONBOARD_NAME');
+    expect(sendWelcomeVideo).toHaveBeenCalledTimes(1);
+    expect(sendWelcomeVideo).toHaveBeenCalledWith(
+      expect.objectContaining({
+        toPhone: '+918260689877',
+        locale: 'en',
+      }),
+    );
     expect(sendAndRecord).toHaveBeenLastCalledWith(
       expect.objectContaining({
         text: expect.stringContaining('Step 1/3'),
@@ -899,10 +907,11 @@ describe('Meta WhatsApp Cloud API formatting, HMAC signature, and webhook verifi
     };
 
     const sendAndRecord = jest.fn().mockResolvedValue({ deliveredViaCloudApi: true });
+    const sendWelcomeVideo = jest.fn().mockResolvedValue({ deliveredViaCloudApi: true });
     const bot = new WhatsAppBotService(
       mockPrisma as never,
       {} as never,
-      { sendAndRecord, markInboundReceived: jest.fn() } as never,
+      { sendAndRecord, sendWelcomeVideo, markInboundReceived: jest.fn() } as never,
       {} as never,
     );
 
@@ -923,6 +932,12 @@ describe('Meta WhatsApp Cloud API formatting, HMAC signature, and webhook verifi
     expect((mockPrisma.user as { deleteMany: jest.Mock }).deleteMany).toHaveBeenCalledWith({
       where: { id: { in: ['u-old-1'] } },
     });
+    expect(sendWelcomeVideo).toHaveBeenCalledTimes(1);
+    expect(sendWelcomeVideo).toHaveBeenCalledWith(
+      expect.objectContaining({
+        toPhone: '+918260689877',
+      }),
+    );
     expect(sendAndRecord).toHaveBeenLastCalledWith(
       expect.objectContaining({
         toPhone: '+918260689877',
@@ -932,5 +947,90 @@ describe('Meta WhatsApp Cloud API formatting, HMAC signature, and webhook verifi
         ]),
       }),
     );
+  });
+
+  it('pre-uploads and caches the Meta Cloud API media_id so welcome videos send in a single tiny JSON call', async () => {
+    const prevPhoneId = process.env.WHATSAPP_PHONE_NUMBER_ID;
+    const prevToken = process.env.WHATSAPP_ACCESS_TOKEN;
+    const origFetch = global.fetch;
+
+    process.env.WHATSAPP_PHONE_NUMBER_ID = 'phone-id-test-1';
+    process.env.WHATSAPP_ACCESS_TOKEN = 'test-access-token';
+
+    let storedSetting: Record<string, unknown> | null = null;
+    const fetchMock = jest.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/media')) {
+        return new Response(JSON.stringify({ id: 'cached-meta-video-999' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(
+        JSON.stringify({ messages: [{ id: 'wamid.video.fast.1' }] }),
+        {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        },
+      );
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    try {
+      const mockPrisma = {
+        platformSetting: {
+          findUnique: jest.fn(async () => (storedSetting ? { value: storedSetting } : null)),
+          upsert: jest.fn(async ({ update }: { update: { value: Record<string, unknown> } }) => {
+            storedSetting = update.value;
+            return { value: storedSetting };
+          }),
+        },
+        whatsAppConversation: {
+          upsert: jest.fn().mockResolvedValue({ id: 'convo-v-1' }),
+        },
+        whatsAppMessage: {
+          create: jest.fn().mockResolvedValue({ id: 'msg-v-1' }),
+          update: jest.fn().mockResolvedValue({ id: 'msg-v-1' }),
+        },
+      };
+
+      const client = new MetaWhatsAppClient(mockPrisma as never);
+      expect(client.resolveWelcomeVideoFilePath()).toBeTruthy();
+
+      // First farmer: uploads video once -> sends video using cached media_id
+      const res1 = await client.sendWelcomeVideo({
+        toPhone: '8260689877',
+        farmerName: 'Farmer',
+        locale: 'en',
+      });
+      expect(res1).toEqual({
+        deliveredViaCloudApi: true,
+        providerMessageId: 'wamid.video.fast.1',
+      });
+
+      // Second farmer: reuses cached media_id directly -> ZERO /media upload calls!
+      const res2 = await client.sendWelcomeVideo({
+        toPhone: '9845012345',
+        farmerName: 'Farmer 2',
+        locale: 'hi',
+      });
+      expect(res2.deliveredViaCloudApi).toBe(true);
+
+      const mediaUploads = fetchMock.mock.calls.filter(([u]) => String(u).endsWith('/media'));
+      const messageSends = fetchMock.mock.calls.filter(([u]) => String(u).endsWith('/messages'));
+      expect(mediaUploads).toHaveLength(1);
+      expect(messageSends).toHaveLength(2);
+      const sentBody = JSON.parse(String(messageSends[1]?.[1]?.body));
+      expect(sentBody).toMatchObject({
+        type: 'video',
+        video: { id: 'cached-meta-video-999' },
+      });
+    } finally {
+      global.fetch = origFetch;
+      if (prevPhoneId === undefined) delete process.env.WHATSAPP_PHONE_NUMBER_ID;
+      else process.env.WHATSAPP_PHONE_NUMBER_ID = prevPhoneId;
+      if (prevToken === undefined) delete process.env.WHATSAPP_ACCESS_TOKEN;
+      else process.env.WHATSAPP_ACCESS_TOKEN = prevToken;
+    }
   });
 });

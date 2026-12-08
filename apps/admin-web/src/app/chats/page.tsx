@@ -24,7 +24,7 @@ import {
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Textarea } from '@/components/ui/textarea';
-import { ApiClientError } from '@/lib/api/client';
+import { ApiClientError, getApiBaseUrl } from '@/lib/api/client';
 import { clearStoredTokens, getStoredTokens } from '@/lib/api/token-storage';
 import {
   type AdminChatThread,
@@ -45,6 +45,13 @@ export default function AdminAllChatsPage() {
   const [busyAction, setBusyAction] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [notice, setNotice] = React.useState<string | null>(null);
+  const [welcomeVideoSrc, setWelcomeVideoSrc] = React.useState(
+    '/api/v1/whatsapp/welcome-video',
+  );
+
+  React.useEffect(() => {
+    setWelcomeVideoSrc(`${getApiBaseUrl()}/whatsapp/welcome-video`);
+  }, []);
 
   const loadChats = React.useCallback(async () => {
     setError(null);
@@ -346,6 +353,15 @@ export default function AdminAllChatsPage() {
                                 {new Date(m.createdAt).toLocaleTimeString()}
                               </span>
                             </div>
+                            {m.direction === 'OUTBOUND' && m.messageType === 'VIDEO' ? (
+                              <video
+                                controls
+                                playsInline
+                                preload="metadata"
+                                className="mb-2 max-h-64 w-full rounded-lg bg-black"
+                                src={welcomeVideoSrc}
+                              />
+                            ) : null}
                             <p className="whitespace-pre-line">{m.text}</p>
                             {m.buttonsJson ? (
                               <div className="mt-1.5 flex flex-wrap gap-1">
